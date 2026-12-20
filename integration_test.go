@@ -108,11 +108,21 @@ func localServer(t *testing.T) (dir, cli, adapter, addr, port string) {
 	})
 	t.Chdir(dir)
 	check(t, os.WriteFile("unity-accelerator.cfg", cfg, 0600))
-	// Let Accelerator choose available loopback ports, independent of the manual task.
-	url := start(t, `protobuf://127\.0\.0\.1:[0-9]+`, cli, "tool", "wrun", "--persist", dir, "--log-stdout", "--protobuf-port", "0", "--http-port", "0")
-	addr = strings.TrimPrefix(url, "protobuf://")
-	_, port, err = net.SplitHostPort(addr)
+	// Accelerator treats port zero as its default (10080/8080). Ask the OS
+	// for two distinct ports and verify the child's own startup message.
+	rpc, err := net.Listen("tcp4", "127.0.0.1:0")
 	check(t, err)
+	web, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		rpc.Close()
+		t.Fatal(err)
+	}
+	addr = rpc.Addr().String()
+	port = strconv.Itoa(rpc.Addr().(*net.TCPAddr).Port)
+	webPort := strconv.Itoa(web.Addr().(*net.TCPAddr).Port)
+	rpc.Close()
+	web.Close()
+	start(t, regexp.QuoteMeta("protobuf://"+addr)+`\b`, cli, "tool", "wrun", "--persist", dir, "--log-stdout", "--protobuf-port", port, "--http-port", webPort)
 	version := run(t, cli, "cache", "info", addr)
 	if !bytes.Contains(version, []byte("v1.6.19+g101b198b")) {
 		t.Fatalf("unexpected Accelerator: %s", version)
@@ -227,6 +237,61 @@ func TestIntegration(t *testing.T) {
 		if !ok {
 			return
 		}
+	}
+	t.Run("outage", func(t *testing.T) {
+		testOutage(t, dir, adapter, compiler)
+	})
+}
+
+// A remote outage should still allow compilation and a subsequent disk hit
+// with a disk-first policy. Break just this test's backend connection.
+func testOutage(t *testing.T, dir, adapter, compiler string) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	check(t, err)
+	defer ln.Close()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			c.Close()
+		}
+	}()
+	_, port, err := net.SplitHostPort(ln.Addr().String())
+	check(t, err)
+	t.Setenv("SCCACHE_MULTILEVEL_WRITE_ERROR_POLICY", "l0")
+	t.Setenv("SCCACHE_SKIP_CACHE_CHECK", "true")
+	startPhase(t, dir, "outage", adapter, port)
+	defer run(t, "sccache", "--stop-server")
+	var original []byte
+	for i := range 2 {
+		run(t, "sccache", compiler, "-c", "sample.cpp", "-o", "outage.o")
+		got, err := os.ReadFile("outage.o")
+		check(t, err)
+		if len(got) == 0 || (i == 1 && !bytes.Equal(original, got)) {
+			t.Fatal("outage changed compiler output")
+		}
+		original = got
+		check(t, os.Remove("outage.o"))
+	}
+	var result struct{ Stats cacheStats }
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		check(t, json.Unmarshal(run(t, "sccache", "--show-stats", "--stats-format=json"), &result))
+		s := result.Stats
+		if len(s.Levels) != 2 || s.Compilations != 1 || s.Levels[0].Hits != 1 {
+			t.Fatalf("expected a compile followed by a disk hit: %+v", s)
+		}
+		if s.Levels[1].Failures > 0 {
+			t.Logf("unreachable Accelerator: %+v", s)
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no remote write failure reported: %+v", s)
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
 }
 
