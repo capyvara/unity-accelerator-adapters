@@ -1,0 +1,11 @@
+#!/bin/bash
+#MISE description="Start a disposable local Accelerator on 127.0.0.1:21080"
+set -euo pipefail
+binary="${ACCELERATOR_BIN:-$PWD/.local/accelerator-1.6.19/unity-accelerator}"
+[[ "$binary" = /* && -x "$binary" ]] || { echo 'Run mise run setup-macos or set ACCELERATOR_BIN to an absolute executable path.' >&2; exit 1; }
+mkdir -p .local
+persist="$(mktemp -d "$PWD/.local/server.XXXXXXXX")"
+trap 'rm -rf -- "$persist"' EXIT
+cp accelerator.local.json "$persist/unity-accelerator.cfg"
+cd "$persist"
+"$binary" tool wrun --log-stdout --persist "$persist"

@@ -1,0 +1,221 @@
+//go:build integration
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+)
+
+func check(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func run(t *testing.T, bin string, args ...string) []byte {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, bin, args...)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("%s: %v\n%s", cmd, err, stderr.Bytes())
+	}
+	return out
+}
+
+// Wait for the child to confirm its own listener. A successful port probe
+// alone could send test writes to a different process.
+func start(t *testing.T, ready string, bin string, args ...string) string {
+	t.Helper()
+	log, err := os.CreateTemp(".", "child-*.log")
+	check(t, err)
+	cmd := exec.Command(bin, args...)
+	cmd.Stdout, cmd.Stderr = log, log
+	err = cmd.Start()
+	log.Close()
+	check(t, err)
+	done := make(chan struct{})
+	go func() { cmd.Wait(); close(done) }()
+	t.Cleanup(func() {
+		cmd.Process.Signal(os.Interrupt)
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+			cmd.Process.Kill()
+			<-done
+		}
+	})
+	re := regexp.MustCompile(ready)
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		output, err := os.ReadFile(log.Name())
+		check(t, err)
+		if match := re.Find(output); match != nil {
+			return string(match)
+		}
+		select {
+		case <-done:
+			t.Fatalf("%s exited: %s", bin, output)
+		case <-time.After(25 * time.Millisecond):
+		}
+	}
+	output, _ := os.ReadFile(log.Name())
+	t.Fatalf("%s never became ready: %s", bin, output)
+	return ""
+}
+
+func TestIntegration(t *testing.T) {
+	root, err := os.Getwd()
+	check(t, err)
+	cli := os.Getenv("ACCELERATOR_BIN")
+	if cli == "" {
+		cli = filepath.Join(root, ".local/accelerator-1.6.19/unity-accelerator")
+	}
+	if _, err := os.Stat(cli); err != nil || !filepath.IsAbs(cli) {
+		t.Fatal("run mise run setup-macos or set ACCELERATOR_BIN to an absolute file path")
+	}
+	adapter := filepath.Join(root, ".local/adapter")
+	cfg, err := os.ReadFile("accelerator.local.json")
+	check(t, err)
+	dir, err := os.MkdirTemp(filepath.Join(root, ".local"), "it-")
+	check(t, err)
+	t.Cleanup(func() {
+		if err := os.RemoveAll(dir); err != nil {
+			t.Error(err)
+		}
+	})
+	t.Chdir(dir)
+	check(t, os.WriteFile("unity-accelerator.cfg", cfg, 0600))
+	// Let Accelerator choose available loopback ports, independent of the manual task.
+	url := start(t, `protobuf://127\.0\.0\.1:[0-9]+`, cli, "tool", "wrun", "--persist", dir, "--log-stdout", "--protobuf-port", "0", "--http-port", "0")
+	addr := strings.TrimPrefix(url, "protobuf://")
+	_, port, err := net.SplitHostPort(addr)
+	check(t, err)
+	version := run(t, cli, "cache", "info", addr)
+	if !bytes.Contains(version, []byte("v1.6.19+g101b198b")) {
+		t.Fatalf("unexpected Accelerator: %s", version)
+	}
+	t.Logf("Accelerator %s %s", addr, bytes.TrimSpace(version))
+
+	a := accelerator{addr, "sccache-prototype"}
+	if _, err := a.Get(t.Context(), "/missing"); !errors.Is(err, errMiss) {
+		t.Fatalf("missing key: %v", err)
+	}
+	for _, n := range []int{1, chunkSize - 1, chunkSize, chunkSize + 1, chunkSize * 2, chunkSize*3 + 7} {
+		key := fmt.Sprintf("/binary/%d", n)
+		data := make([]byte, n)
+		for i := range data {
+			data[i] = byte(i*37 + i/127)
+		}
+		check(t, a.Put(t.Context(), key, data))
+		if got := run(t, cli, "cache", "get", addr, a.namespace, key); !bytes.Equal(got, data) {
+			t.Fatalf("CLI read mismatch for %d bytes", n)
+		}
+		check(t, os.WriteFile("fixture", data, 0600))
+		run(t, cli, "cache", "put", addr, a.namespace, key+"-cli", "fixture")
+		got, err := a.Get(t.Context(), key+"-cli")
+		check(t, err)
+		if !bytes.Equal(got, data) {
+			t.Fatalf("Go read mismatch for %d bytes", n)
+		}
+		t.Logf("Go ↔ Unity CLI: %d bytes", n)
+	}
+
+	// Keep compilation inputs identical, including the absolute output path.
+	check(t, os.WriteFile("sample.cpp", []byte("int twice(int n) { return n * 2; }\n"), 0600))
+	compiler, err := exec.LookPath("clang++")
+	check(t, err)
+	for _, v := range os.Environ() {
+		k, _, _ := strings.Cut(v, "=")
+		if strings.HasPrefix(k, "SCCACHE_") {
+			t.Setenv(k, "")
+			check(t, os.Unsetenv(k))
+		}
+	}
+	t.Setenv("SCCACHE_CONF", filepath.Join(dir, "empty-config"))
+	t.Setenv("SCCACHE_MULTILEVEL_CHAIN", "disk,webdav")
+	t.Setenv("SCCACHE_WEBDAV_DISABLE_CREATE_DIR", "true")
+	t.Setenv("SCCACHE_WEBDAV_KEY_PREFIX", filepath.Base(dir)+"/")
+	var original []byte
+	for _, phase := range []string{"cold", "restore"} {
+		ok := t.Run(phase, func(t *testing.T) {
+			endpoint := start(t, `http://127\.0\.0\.1:[0-9]+`, adapter, "-port", "0", "-accelerator-port", port)
+			t.Setenv("SCCACHE_WEBDAV_ENDPOINT", endpoint)
+			t.Setenv("SCCACHE_SERVER_UDS", filepath.Join(dir, phase+".sock"))
+			t.Setenv("SCCACHE_DIR", filepath.Join(dir, phase))
+			run(t, "sccache", "--start-server")
+			defer run(t, "sccache", "--stop-server")
+			run(t, "sccache", compiler, "-c", "sample.cpp", "-o", "sample.o")
+			stats := readStats(t, phase == "cold")
+			object, err := os.ReadFile("sample.o")
+			check(t, err)
+			if len(object) == 0 {
+				t.Fatal("empty object")
+			}
+			t.Logf("%s: %d bytes, compilations=%d, disk misses=%d, WebDAV writes=%d hits=%d", endpoint, len(object), stats.Compilations, stats.Levels[0].Misses, stats.Levels[1].Writes, stats.Levels[1].Hits)
+			if phase == "cold" {
+				if stats.Compilations != 1 || stats.Levels[1].Writes != 1 || stats.Levels[1].Misses != 1 {
+					t.Fatalf("expected cold write: %+v", stats)
+				}
+				original = object
+				check(t, os.Remove("sample.o"))
+			} else {
+				if stats.Compilations != 0 || stats.Hits.Counts["C/C++"] != 1 || stats.Levels[1].Hits != 1 {
+					t.Fatalf("expected compiler and remote hits: %+v", stats)
+				}
+				if !bytes.Equal(original, object) {
+					t.Fatal("restored object differs")
+				}
+				t.Log("restored object matches byte for byte")
+			}
+		})
+		if !ok {
+			return
+		}
+	}
+}
+
+type cacheStats struct {
+	Compilations int
+	Hits         struct{ Counts map[string]int } `json:"cache_hits"`
+	Levels       []struct {
+		Name                 string
+		Hits, Misses, Writes int
+		Failures             int `json:"write_failures"`
+	} `json:"multi_level"`
+}
+
+func readStats(t *testing.T, waitForWrite bool) cacheStats {
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		var result struct {
+			Version string
+			Stats   cacheStats
+		}
+		check(t, json.Unmarshal(run(t, "sccache", "--show-stats", "--stats-format=json"), &result))
+		s := result.Stats
+		if result.Version != "0.21.0" || len(s.Levels) != 2 || s.Levels[0].Name != "L0 (disk)" || s.Levels[1].Name != "L1 (webdav)" || s.Levels[0].Misses != 1 || s.Levels[1].Failures != 0 {
+			t.Fatalf("unexpected sccache statistics: %+v", result)
+		}
+		if !waitForWrite || s.Levels[1].Writes > 0 || time.Now().After(deadline) {
+			return s
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}

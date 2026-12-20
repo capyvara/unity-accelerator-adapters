@@ -1,0 +1,79 @@
+package main
+
+import (
+	"bytes"
+	"encoding/binary"
+	"errors"
+	"hash/crc32"
+	"testing"
+
+	"unity-accelerator-webdav/internal/wire"
+)
+
+func TestReadObject(t *testing.T) {
+	part := []byte("abc")
+	checksum := crc32.ChecksumIEEE(part)
+	for _, tt := range []struct {
+		name         string
+		size, offset uint64
+		crc          uint32
+		valid        bool
+	}{
+		{"valid", 6, 3, checksum, true},
+		{"corrupt", 6, 3, checksum + 1, false},
+		{"gap", 6, 4, checksum, false},
+		{"overlap", 6, 2, checksum, false},
+		{"truncated", 7, 3, checksum, false},
+		{"overflow", 5, 3, checksum, false},
+		{"too large", maxObject + 1, 3, checksum, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			buf := new(bytes.Buffer)
+			first := &wire.GetResponse{Namespace: "ns", Key: "/key", Size: tt.size, Value: part, Checksum: checksum}
+			if err := send(buf, first, true); err != nil {
+				t.Fatal(err)
+			}
+			if err := send(buf, &wire.Chunk{Offset: tt.offset, Value: part, Checksum: tt.crc}, false); err != nil {
+				t.Fatal(err)
+			}
+			data, err := readObject(buf, "ns", "/key")
+			if tt.valid {
+				if err != nil || string(data) != "abcabc" {
+					t.Fatalf("%q %v", data, err)
+				}
+			} else if err == nil || data != nil {
+				t.Fatalf("accepted %q: %v", data, err)
+			}
+		})
+	}
+}
+
+func TestMissCodes(t *testing.T) {
+	for _, code := range []wire.GetResponse_Result{wire.GetResponse_NAMESPACE_NOT_FOUND, wire.GetResponse_KEY_NOT_FOUND, wire.GetResponse_DENIED, wire.GetResponse_ERROR} {
+		buf := new(bytes.Buffer)
+		if err := send(buf, &wire.GetResponse{Code: code}, false); err != nil {
+			t.Fatal(err)
+		}
+		_, err := readObject(buf, "ns", "key")
+		missing := code == wire.GetResponse_NAMESPACE_NOT_FOUND || code == wire.GetResponse_KEY_NOT_FOUND
+		if err == nil || errors.Is(err, errMiss) != missing {
+			t.Errorf("code %v: %v", code, err)
+		}
+	}
+}
+
+func TestInvalidFrame(t *testing.T) {
+	for _, n := range []uint32{0, 10, maxFrame + 1} {
+		buf := bytes.NewReader(binary.LittleEndian.AppendUint32(nil, n))
+		if _, err := receive(buf, new(wire.GetResponse)); err == nil {
+			t.Errorf("accepted empty frame announcing %d", n)
+		}
+	}
+	buf := new(bytes.Buffer)
+	if err := send(buf, &wire.PutResponse{}, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := receive(buf, new(wire.GetResponse)); err == nil {
+		t.Error("accepted wrong response type")
+	}
+}

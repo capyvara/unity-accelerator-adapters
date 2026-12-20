@@ -1,0 +1,21 @@
+syntax = "proto3";
+package Rpc;
+option go_package = "unity-accelerator-webdav/internal/wire";
+import "google/protobuf/any.proto";
+
+message Segment {
+  uint32 id = 1;
+  google.protobuf.Any payload = 2;
+  bool continues = 3;
+}
+
+message Chunk {
+  uint64 offset = 1;
+  bytes value = 2;
+  uint32 checksum = 3;
+}
+
+message Error {
+  uint32 code = 1;
+  string details = 2;
+}

@@ -1,0 +1,55 @@
+#!/bin/bash
+#MISE description="Extract the signed macOS Accelerator locally without installing a service"
+set -euo pipefail
+
+[[ "$(uname -s)" == Darwin ]] || { echo "macOS only" >&2; exit 1; }
+mkdir -p .local
+target=.local/accelerator-1.6.19
+check_binary() {
+    echo "6c9317b97516d516aa675ffd8f4e13fe1170ebc8c640b67164d32b818c719838  $1" | shasum -a 256 -c -
+    codesign --verify --strict -R='anchor apple generic and certificate leaf[subject.OU] = "9QW8UQUTAA"' "$1"
+}
+if [[ -e "$target" ]]; then
+    check_binary "$target/unity-accelerator"
+    exit 0
+fi
+
+scratch="$(mktemp -d .local/setup.XXXXXXXX)"
+trap 'rm -rf -- "$scratch"' EXIT
+(
+    cd "$scratch"
+    curl -fsSL --retry 2 -o installer.dmg 'https://download-accelerator.unity3d.com/v1.6.19+g101b198b/osx/unity-accelerator-v1.6.19+g101b198b-osx-installer.dmg'
+    echo 'fbe1ad6e7d02774fc1fc05be6393ecae990517bdfbdedda2c557fa2b4a711451  installer.dmg' | shasum -a 256 -c -
+    7zz e -r installer.dmg installbuilder >/dev/null
+    mkdir files
+    # Only this pinned installer layout. Blocks reset at each 5 MB file extent.
+    /usr/bin/python3 - <<'PY'
+from pathlib import Path
+import zlib
+
+archive = Path("installbuilder").read_bytes()
+pos = 0
+for name, size in [("THIRD_PARTY_NOTICES", 162145), ("unity-accelerator", 24853504), ("LICENSE", 526)]:
+    with (Path("files") / name).open("xb") as out:
+        while out.tell() < size:
+            count = min(262144, 5000000 - out.tell() % 5000000, size - out.tell())
+            kind = archive[pos]
+            pos += 1
+            block = archive[pos:pos + count]
+            if kind == 1:
+                stream = zlib.decompressobj(-15)
+                encoded = archive[pos:pos + 300000]
+                block = stream.decompress(encoded, count + 1)
+                if not stream.eof or len(block) != count:
+                    raise ValueError("invalid compressed installer block")
+                pos += len(encoded) - len(stream.unused_data)
+            elif kind == 0 and len(block) == count:
+                pos += count
+            else:
+                raise ValueError("unexpected installer block")
+            out.write(block)
+PY
+    check_binary files/unity-accelerator
+    chmod 755 files/unity-accelerator
+)
+mv "$scratch/files" "$target"

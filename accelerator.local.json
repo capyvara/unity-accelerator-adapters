@@ -1,0 +1,10 @@
+{
+  "IP": "127.0.0.1",
+  "HTTPPort": 21081,
+  "ProtobufPort": 21080,
+  "CDPOptIn": false,
+  "NoAutoUpdates": true,
+  "CacheDir": "./cache",
+  "ProtobufAuthRequired": false,
+  "ADBV2Enabled": true
+}

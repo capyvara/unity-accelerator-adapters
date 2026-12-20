@@ -1,0 +1,44 @@
+syntax = "proto3";
+package CacheServer;
+option go_package = "unity-accelerator-webdav/internal/wire";
+
+// Only the fields needed by this adapter. Package and message names are
+// part of the protocol because each message is wrapped in protobuf.Any.
+message GetRequest {
+  string namespace = 1;
+  string key = 2;
+}
+
+message GetResponse {
+  enum Result {
+    OK = 0;
+    ERROR = 1;
+    NAMESPACE_NOT_FOUND = 2;
+    KEY_NOT_FOUND = 3;
+    DENIED = 4;
+  }
+  Result code = 1;
+  string namespace = 2;
+  string key = 3;
+  uint64 size = 4;
+  bytes value = 5;
+  uint32 checksum = 6;
+}
+
+message PutRequest {
+  string namespace = 1;
+  string key = 2;
+  uint64 size = 3;
+  bytes value = 4;
+  uint32 checksum = 5;
+}
+
+message PutResponse {
+  enum Result {
+    OK = 0;
+    ERROR = 1;
+    SUPERSEDED = 2;
+    DENIED = 3;
+  }
+  Result code = 1;
+}
