@@ -83,20 +83,22 @@ func start(t *testing.T, ready string, bin string, args ...string) string {
 	return ""
 }
 
-func TestIntegration(t *testing.T) {
+func localServer(t *testing.T) (dir, cli, adapter, addr, port string) {
+	t.Helper()
+	t.Setenv("ACCELERATOR_WEBDAV_TOKEN", "")
 	root, err := os.Getwd()
 	check(t, err)
-	cli := os.Getenv("ACCELERATOR_BIN")
+	cli = os.Getenv("ACCELERATOR_BIN")
 	if cli == "" {
 		cli = filepath.Join(root, ".local/accelerator-1.6.19/unity-accelerator")
 	}
 	if _, err := os.Stat(cli); err != nil || !filepath.IsAbs(cli) {
 		t.Fatal("run mise run setup-macos or set ACCELERATOR_BIN to an absolute file path")
 	}
-	adapter := filepath.Join(root, ".local/adapter")
+	adapter = filepath.Join(root, ".local/adapter")
 	cfg, err := os.ReadFile("accelerator.local.json")
 	check(t, err)
-	dir, err := os.MkdirTemp(filepath.Join(root, ".local"), "it-")
+	dir, err = os.MkdirTemp(filepath.Join(root, ".local"), "it-")
 	check(t, err)
 	t.Cleanup(func() {
 		if err := os.RemoveAll(dir); err != nil {
@@ -107,8 +109,8 @@ func TestIntegration(t *testing.T) {
 	check(t, os.WriteFile("unity-accelerator.cfg", cfg, 0600))
 	// Let Accelerator choose available loopback ports, independent of the manual task.
 	url := start(t, `protobuf://127\.0\.0\.1:[0-9]+`, cli, "tool", "wrun", "--persist", dir, "--log-stdout", "--protobuf-port", "0", "--http-port", "0")
-	addr := strings.TrimPrefix(url, "protobuf://")
-	_, port, err := net.SplitHostPort(addr)
+	addr = strings.TrimPrefix(url, "protobuf://")
+	_, port, err = net.SplitHostPort(addr)
 	check(t, err)
 	version := run(t, cli, "cache", "info", addr)
 	if !bytes.Contains(version, []byte("v1.6.19+g101b198b")) {
@@ -116,6 +118,11 @@ func TestIntegration(t *testing.T) {
 	}
 	t.Logf("Accelerator %s %s", addr, bytes.TrimSpace(version))
 
+	return
+}
+
+func TestIntegration(t *testing.T) {
+	dir, cli, adapter, addr, port := localServer(t)
 	a := accelerator{newPool(addr, 1, 20*time.Second), "sccache-prototype"}
 	t.Cleanup(a.close)
 	if err := a.Get(t.Context(), "/missing", nil); !errors.Is(err, errMiss) {
@@ -181,28 +188,18 @@ func TestIntegration(t *testing.T) {
 	check(t, os.WriteFile("sample.cpp", []byte("int twice(int n) { return n * 2; }\n"), 0600))
 	compiler, err := exec.LookPath("clang++")
 	check(t, err)
-	for _, v := range os.Environ() {
-		k, _, _ := strings.Cut(v, "=")
-		if strings.HasPrefix(k, "SCCACHE_") {
-			t.Setenv(k, "")
-			check(t, os.Unsetenv(k))
-		}
-	}
-	t.Setenv("SCCACHE_CONF", filepath.Join(dir, "empty-config"))
-	t.Setenv("SCCACHE_MULTILEVEL_CHAIN", "disk,webdav")
-	t.Setenv("SCCACHE_WEBDAV_DISABLE_CREATE_DIR", "true")
-	t.Setenv("SCCACHE_WEBDAV_KEY_PREFIX", filepath.Base(dir)+"/")
+	configureCache(t, dir)
 	var original []byte
 	for _, phase := range []string{"cold", "restore"} {
 		ok := t.Run(phase, func(t *testing.T) {
-			endpoint := start(t, `http://127\.0\.0\.1:[0-9]+`, adapter, "-port", "0", "-accelerator-port", port)
-			t.Setenv("SCCACHE_WEBDAV_ENDPOINT", endpoint)
-			t.Setenv("SCCACHE_SERVER_UDS", filepath.Join(dir, phase+".sock"))
-			t.Setenv("SCCACHE_DIR", filepath.Join(dir, phase))
-			run(t, "sccache", "--start-server")
+			endpoint := startPhase(t, dir, phase, adapter, port)
 			defer run(t, "sccache", "--stop-server")
 			run(t, "sccache", compiler, "-c", "sample.cpp", "-o", "sample.o")
-			stats := readStats(t, phase == "cold")
+			stats := readStats(t, 1, phase == "cold")
+			snapshot := adapterStats(t, endpoint)
+			if (phase == "cold" && snapshot.Puts == 0) || (phase == "restore" && snapshot.Hits == 0) {
+				t.Fatal(snapshot)
+			}
 			object, err := os.ReadFile("sample.o")
 			check(t, err)
 			if len(object) == 0 {
@@ -241,7 +238,7 @@ type cacheStats struct {
 	} `json:"multi_level"`
 }
 
-func readStats(t *testing.T, waitForWrite bool) cacheStats {
+func readStats(t *testing.T, total int, waitForWrite bool) cacheStats {
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		var result struct {
@@ -250,10 +247,10 @@ func readStats(t *testing.T, waitForWrite bool) cacheStats {
 		}
 		check(t, json.Unmarshal(run(t, "sccache", "--show-stats", "--stats-format=json"), &result))
 		s := result.Stats
-		if result.Version != "0.21.0" || len(s.Levels) != 2 || s.Levels[0].Name != "L0 (disk)" || s.Levels[1].Name != "L1 (webdav)" || s.Levels[0].Misses != 1 || s.Levels[1].Failures != 0 {
+		if result.Version != "0.21.0" || len(s.Levels) != 2 || s.Levels[0].Name != "L0 (disk)" || s.Levels[1].Name != "L1 (webdav)" || s.Levels[0].Misses != total || s.Levels[1].Failures != 0 {
 			t.Fatalf("unexpected sccache statistics: %+v", result)
 		}
-		if !waitForWrite || s.Levels[1].Writes > 0 || time.Now().After(deadline) {
+		if !waitForWrite || s.Levels[1].Writes >= total || time.Now().After(deadline) {
 			return s
 		}
 		time.Sleep(50 * time.Millisecond)
@@ -267,4 +264,50 @@ func (pattern) Read(b []byte) (int, error) {
 		b[i] = byte(i * 17)
 	}
 	return len(b), nil
+}
+
+func configureCache(t *testing.T, dir string) {
+	t.Helper()
+	for _, v := range os.Environ() {
+		k, _, _ := strings.Cut(v, "=")
+		if strings.HasPrefix(k, "SCCACHE_") {
+			t.Setenv(k, "")
+			check(t, os.Unsetenv(k))
+		}
+	}
+	t.Setenv("SCCACHE_CONF", filepath.Join(dir, "empty-config"))
+	t.Setenv("SCCACHE_MULTILEVEL_CHAIN", "disk,webdav")
+	t.Setenv("SCCACHE_WEBDAV_DISABLE_CREATE_DIR", "true")
+	t.Setenv("SCCACHE_WEBDAV_KEY_PREFIX", filepath.Base(dir)+"/")
+
+	t.Setenv("ACCELERATOR_WEBDAV_TOKEN", "isolated-test")
+	t.Setenv("SCCACHE_WEBDAV_TOKEN", os.Getenv("ACCELERATOR_WEBDAV_TOKEN"))
+}
+
+func startPhase(t *testing.T, dir, phase, adapter, port string) string {
+	t.Helper()
+	endpoint := start(t, `http://127\.0\.0\.1:[0-9]+`, adapter, "-port", "0", "-accelerator-port", port)
+	t.Setenv("SCCACHE_WEBDAV_ENDPOINT", endpoint)
+	t.Setenv("SCCACHE_SERVER_UDS", filepath.Join(dir, phase+".sock"))
+	t.Setenv("SCCACHE_DIR", filepath.Join(dir, phase))
+	run(t, "sccache", "--start-server")
+
+	return endpoint
+}
+
+func adapterStats(t *testing.T, endpoint string) stats {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), "GET", endpoint+"/-/stats", nil)
+	check(t, err)
+	req.Header.Set("Authorization", "Bearer "+os.Getenv("ACCELERATOR_WEBDAV_TOKEN"))
+	client := http.Client{Timeout: 5 * time.Second}
+	res, err := client.Do(req)
+	check(t, err)
+	defer res.Body.Close()
+	var snapshot stats
+	check(t, json.NewDecoder(res.Body).Decode(&snapshot))
+	if snapshot.Errors != 0 || snapshot.Rejected != 0 {
+		t.Fatalf("adapter failures: %+v", snapshot)
+	}
+	return snapshot
 }

@@ -2,9 +2,7 @@ package main
 
 import (
 	"context"
-
 	"flag"
-
 	"log"
 	"net"
 	"net/http"
@@ -32,7 +30,7 @@ func main() {
 	pool := newPool(net.JoinHostPort(*host, strconv.Itoa(*backend)), *workers, *timeout)
 	server := http.Server{
 		Addr:              addr(*port),
-		Handler:           handler(accelerator{pool, *ns}, *limit),
+		Handler:           service(accelerator{pool, *ns}, *limit, os.Getenv("ACCELERATOR_WEBDAV_TOKEN")),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       *timeout,
 		WriteTimeout:      *timeout + 5*time.Second,

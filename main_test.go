@@ -3,11 +3,15 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 type testCache struct {
@@ -125,5 +129,71 @@ func TestLengthPolicy(t *testing.T) {
 		if w.Code != tc.status {
 			t.Errorf("%s limit %d: %d", tc.method, tc.limit, w.Code)
 		}
+	}
+}
+
+func handler(c cache, limit int64) http.Handler { return objectHandler(c, limit, new(counters)) }
+
+func TestServiceAuthorization(t *testing.T) {
+	a := accelerator{newPool("127.0.0.1:0", 1, time.Second), "test"}
+	defer a.close()
+	h := service(a, 0, "local-token")
+	for _, tc := range []struct {
+		path, token string
+		want        int
+	}{
+		{"/-/stats", "", 401}, {"/object", "other", 401}, {"/-/stats", "local-token", 200},
+	} {
+		req := httptest.NewRequest("GET", tc.path, nil)
+		req.Header.Set("Authorization", "Bearer "+tc.token)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code != tc.want || strings.Contains(w.Body.String(), "local-token") {
+			t.Errorf("%s: %v", tc.path, w)
+		}
+	}
+	if a.opened.Load() != 0 {
+		t.Fatal("unexpected backend access")
+	}
+}
+
+func TestOverload(t *testing.T) {
+	a := accelerator{newPool("127.0.0.1:0", 1, time.Second), "test"}
+	defer a.close()
+	// Hold the only connection while four requests wait for a slot.
+	slot := <-a.slots
+	defer func() { a.slots <- slot }()
+	h := service(a, 0, "")
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var group sync.WaitGroup
+	for range 4 {
+		group.Go(func() {
+			w := httptest.NewRecorder()
+			h.ServeHTTP(w, httptest.NewRequestWithContext(ctx, "GET", "/key", nil))
+		})
+	}
+	deadline := time.Now().Add(time.Second)
+	for {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("GET", "/-/stats", nil))
+		var snapshot stats
+		if err := json.Unmarshal(w.Body.Bytes(), &snapshot); err != nil {
+			t.Fatal(err)
+		}
+		if snapshot.InFlight == 4 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("requests failed to queue")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("GET", "/overflow", nil))
+	cancel()
+	group.Wait()
+	if w.Code != 503 || w.Header().Get("Retry-After") == "" {
+		t.Fatalf("overload response %d", w.Code)
 	}
 }
