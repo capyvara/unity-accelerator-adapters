@@ -23,3 +23,24 @@ run = "go test ./..."
 description = "Verify Unity CLI interoperability and a real sccache remote hit"
 depends = ["build"]
 run = "go test -tags=integration -count=1 -v -run '^TestIntegration$' ."
+
+[tasks.workload]
+description = "Replay generated macOS IL2CPP units through two isolated sccache daemons"
+depends = ["build"]
+run = """
+: "${UNITY_PROJECT:?Set UNITY_PROJECT to the Unity project directory with generated C++ files}"
+go test -tags=integration -count=1 -timeout=45m -v -run '^TestUnityWorkload$' .
+"""
+
+[tasks.verify]
+description = "Check formatting, vet Go code and run unit tests with the race detector"
+run = """
+set -eu
+unformatted="$(gofmt -l ./*.go internal/wire/*.go)"
+if [ -n "$unformatted" ]; then
+  echo "$unformatted"
+  exit 1
+fi
+go vet -tags=integration ./...
+go test -race ./...
+"""

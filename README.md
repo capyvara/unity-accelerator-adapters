@@ -1,84 +1,136 @@
-# Unity Accelerator WebDAV prototype for sccache
+# Unity Accelerator WebDAV adapter for sccache
 
-This Go adapter lets sccache 0.21.0 store compiler objects in Unity Accelerator
-1.6.19. It uses HTTP on loopback and speaks Protobuf directly over TCP to
-Accelerator. The Unity CLI serves as a separate check during integration tests.
+Use an agent-local Go process to store sccache compiler objects in Unity
+Accelerator. The adapter listens on IPv4 loopback. It talks directly to
+Accelerator over TCP using Protobuf. The tested versions are sccache 0.21.0
+and Accelerator 1.6.19+g101b198b.
 
-## Run the proof on macOS
+## Set up on macOS
 
-You need mise, the Xcode command line tools (including clang++ and Python 3),
-and Rosetta on Apple Silicon for Unity's x86-64 binary. Run from this directory.
+Install mise and the Xcode command line tools, including clang++ and Python 3.
+Unity's macOS executable requires Rosetta on Apple Silicon.
 
 ```sh
 mise trust
 mise install
 mise run setup-macos
-mise run test
+mise run verify
 mise run integration
 ```
 
-[setup-macos](.mise/tasks/setup-macos) downloads the pinned
-[Unity release](https://docs.unity.com/en-us/engine/6000.7/manual/assets-and-media/importing-caching-assets/accelerator-install/download)
-and extracts the executable, license and notices into `.local/accelerator-1.6.19/`.
-It verifies the disk image and executable checksums and Unity's code signature.
-It installs no system service. If you already have this release, skip setup and
-set `ACCELERATOR_BIN` to the absolute path of the executable.
+[setup-macos](.mise/tasks/setup-macos) extracts the executable, license and
+notices from the pinned [Unity release](https://docs.unity.com/en-us/engine/6000.7/manual/assets-and-media/importing-caching-assets/accelerator-install/download)
+into `.local/accelerator-1.6.19/`. It checks the disk image and executable
+digests and verifies Unity's signature. It installs no system service.
+To supply your own copy instead, set `ACCELERATOR_BIN` to the absolute
+executable path and skip setup.
 
-The [integration test](integration_test.go) starts a disposable Accelerator on
-loopback. It verifies the server version and compares binary transfers with the
-Unity CLI in both directions, including values around the 60 KiB chunk boundary.
+[Integration tests](integration_test.go) start a disposable local server.
+They compare transfers against Unity's CLI around the 60 KiB chunk boundary,
+check concurrent requests and a 65 MiB stream, and compile a C++ file twice.
+The second daemon must restore the original object without recompiling.
+A separate outage test drops the Accelerator connection and verifies that
+a subsequent compile request hits the disk cache.
+Run in a normal terminal if sandbox restrictions break Unity's macOS metrics
+collector. No AWS credentials are needed.
 
-It then compiles a C++ file twice with the same compiler, options and remote
-prefix. Each run gets a separate adapter process, sccache daemon and empty disk
-cache. The test waits for the first WebDAV write, removes the output file and
-compares the restored object byte for byte.
+## Use the adapter
 
-| Run | Disk misses | WebDAV writes | WebDAV hits | Compilations |
-| --- | ---: | ---: | ---: | ---: |
-| Cold | 1 | 1 | 0 | 1 |
-| Restore | 1 | 0 | 1 | 0 |
-
-The test stops its processes and removes its temporary cache on exit.
-If the macOS metrics collector fails under a restricted sandbox, run the
-integration task in a normal terminal. The test requires no AWS credentials.
-
-## Try the adapter manually
-
-Run `mise run accelerator` in one terminal and `mise run serve` in another.
-Both commands stay in the foreground. Test a round trip in a third terminal.
+For a local trial, start `mise run accelerator` and `mise run serve` in
+separate terminals. Check the round trip in a third terminal.
 
 ```sh
 curl -fsS -T README.md http://127.0.0.1:19090/demo/readme
 curl -fsS http://127.0.0.1:19090/demo/readme | cmp README.md -
+curl -fsS http://127.0.0.1:19090/-/stats
 ```
 
-A fresh sccache daemon can use the adapter with these settings. The integration
-task sets them automatically with isolated socket paths and ports.
+Set these variables before starting a fresh sccache daemon. Keep the same
+prefix across agents intended to share objects. Use different prefixes for
+incompatible build scopes.
 
 ```sh
 export SCCACHE_MULTILEVEL_CHAIN=disk,webdav
 export SCCACHE_WEBDAV_ENDPOINT=http://127.0.0.1:19090
 export SCCACHE_WEBDAV_DISABLE_CREATE_DIR=true
 export SCCACHE_WEBDAV_KEY_PREFIX=demo/
+export SCCACHE_MULTILEVEL_WRITE_ERROR_POLICY=l0
+export SCCACHE_SKIP_CACHE_CHECK=true
 ```
 
-Stop the adapter and server with Ctrl-C. The manual server discards its cache
-on exit. The downloaded server and built adapter stay in `.local/`. After all
-tasks stop, you can delete that directory to remove the local binaries and any
-interrupted runs.
+With these disk-first settings, sccache can start when the remote cache is
+down. Check remote write failures in `sccache --show-stats --stats-format=json`
+because local compilation can still succeed during an outage.
 
-## Scope and development
+For an existing server, run `mise run build` and start `.local/adapter`
+with `-accelerator-host`, `-accelerator-port` and a dedicated `-namespace`.
+See `.local/adapter -help` for defaults. The daemon accepts GET, HEAD and
+PUT with a known Content-Length. The full escaped path is the key.
+[Disable directory creation](https://github.com/mozilla/sccache/blob/v0.21.0/docs/Webdav.md)
+so sccache skips PROPFIND and MKCOL.
 
-- The default adapter uses `127.0.0.1:19090` and connects to `127.0.0.1:21080`.
-  Run `mise run build` and `.local/adapter -help` for flags.
-- Each escaped HTTP path, including its prefix, is a key in the
-  `sccache-prototype` namespace. GET, HEAD and PUT are supported.
-  Disable [WebDAV directory creation](https://github.com/mozilla/sccache/blob/v0.21.0/docs/Webdav.md).
-  A missing object returns 404. Backend failures return 502.
-- The prototype opens one TCP connection per operation, buffers up to four
-  objects concurrently and limits each to 64 MiB. HEAD reads the full object.
-  It checks each chunk's CRC32 before returning any data.
-- Only use this unauthenticated adapter on a trusted local machine.
-  It has no TLS or access controls. Shared cache performance remains untested.
-- Run `mise run generate` after editing the minimal [cache](internal/wire/cache.proto)
-  or [RPC](internal/wire/rpc.proto) schemas. The Go bindings are included.
+Stop the adapter first with Ctrl-C or SIGTERM. It allows 15 seconds to
+drain requests. Ctrl-C stops the trial Accelerator and discards its cache.
+After all tasks stop, remove only the trial files you no longer need under
+`.local/`. This directory may also hold build outputs.
+
+## Operating limits
+
+- **Trust boundary.** Only share compiler objects among trusted builders.
+  For authenticated local access, supply the same secret through
+  `ACCELERATOR_WEBDAV_TOKEN` on the adapter and `SCCACHE_WEBDAV_TOKEN`
+  on the client. Without it, any local process can read or write the cache.
+  The token also protects `/-/stats`. The TCP hop to Accelerator is plaintext
+  and unauthenticated. Use a private trusted network or a protected tunnel.
+- **Concurrency.** `-concurrency` sets the pool size. Each socket serves one
+  operation at a time. At most four times the pool size can be active or
+  waiting. Excess requests get 503. Each operation has a deadline. A stale
+  connection can trigger one fresh read before response headers go out.
+  Writes are never replayed automatically.
+- **Memory.** PUT and GET stream in chunks. HEAD uses a metadata request.
+  Set `-max-object-bytes` to cap transfers. Zero disables the cap. Each
+  Protobuf frame is limited to 1 MiB. The adapter validates chunk offsets
+  and CRC32, then checks the write acknowledgement before returning 201.
+- **Monitoring.** GET `/-/stats` returns cumulative operation and byte counts,
+  connections opened and reused, errors, rejections and current requests.
+  These include startup probes. Use sccache's multi-level stats for compiler
+  hit rates. Missing keys return 404, backend failures 502 and expired
+  operations 504. A late stream failure closes the response early.
+- **Rollout.** Check shared capacity and eviction pressure, interrupted builds,
+  and remote latency on a restricted pilot before replacing an existing
+  backend. Revert by restoring the previous sccache settings and starting
+  a fresh daemon.
+
+## Development
+
+Run `mise run generate` after changing the minimal [cache](internal/wire/cache.proto)
+or [RPC](internal/wire/rpc.proto) schemas. The Go bindings are included.
+`mise run verify` checks formatting, runs go vet and race-tests the Go packages.
+
+## Replay a Unity IL2CPP workload
+
+Build a macOS Apple Silicon player with the IL2CPP scripting backend in
+your Unity project. Use the Unity Hub editor version listed in
+`ProjectSettings/ProjectVersion.txt`. The replay expects generated C++ files
+under `Library/Bee/artifacts/MacStandalonePlayerBuildProgram/il2cppOutput/cpp`.
+
+From the adapter repository, point `UNITY_PROJECT` at the folder containing
+`Assets` and `ProjectSettings`.
+
+```sh
+export UNITY_PROJECT=/absolute/path/to/UnityProject
+WORKLOAD_SAMPLE=128 WORKLOAD_JOBS=8 mise run workload
+```
+
+The [workload task](workload_test.go) samples generated files by size and
+compiles them with Apple clang++ for macOS arm64 using the matching Unity
+headers. It uses a fixed set of IL2CPP flags, `-O3` and debug symbols.
+The replay reads headers directly and does not need Bee's precompiled headers.
+Set `WORKLOAD_SAMPLE` to a positive file count and `WORKLOAD_JOBS` to 1–32
+parallel compilers. The defaults are 128 files and eight workers.
+
+The task reads the project and writes objects to a temporary directory.
+It starts a local Accelerator and two isolated sccache daemons. The cold
+pass compiles the sample and waits for uploads. The second pass must
+restore byte-identical objects from WebDAV with an empty disk cache and
+zero compilations. The timings exclude Unity import, linking and packaging.
