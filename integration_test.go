@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -158,6 +159,7 @@ func TestIntegration(t *testing.T) {
 	if a.opened.Load() != 1 || a.reused.Load() < 18 {
 		t.Fatalf("expected one persistent socket, opened=%d reused=%d", a.opened.Load(), a.reused.Load())
 	}
+	t.Run("concurrency", func(t *testing.T) { exercisePool(t, adapter, port) })
 	t.Run("stream", func(t *testing.T) {
 		endpoint := start(t, `http://127\.0\.0\.1:[0-9]+`, adapter, "-port", "0", "-accelerator-port", port)
 		const size = 65 << 20
@@ -310,4 +312,49 @@ func adapterStats(t *testing.T, endpoint string) stats {
 		t.Fatalf("adapter failures: %+v", snapshot)
 	}
 	return snapshot
+}
+
+// Concurrent clients reuse the same small pool, including misses immediately
+// followed by chunked writes. No handler may consume another key's response.
+func exercisePool(t *testing.T, adapter, port string) {
+	endpoint := start(t, `http://127\.0\.0\.1:[0-9]+`, adapter, "-port", "0", "-accelerator-port", port, "-concurrency", "4")
+	client := http.Client{Timeout: 20 * time.Second}
+	t.Run("parallel", func(t *testing.T) {
+		for i := range 12 {
+			t.Run(strconv.Itoa(i), func(t *testing.T) {
+				t.Parallel()
+				for j := range 4 {
+					url := fmt.Sprintf("%s/test/%d/%d", endpoint, i, j)
+					data := bytes.Repeat([]byte{byte(i), byte(j), 0, 255}, (j+1)*chunkSize/4+1)
+					for _, step := range []struct {
+						verb   string
+						status int
+					}{{"GET", 404}, {"PUT", 201}, {"HEAD", 200}, {"GET", 200}} {
+						var src io.Reader
+						if step.verb == "PUT" {
+							src = bytes.NewReader(data)
+						}
+						req, err := http.NewRequestWithContext(t.Context(), step.verb, url, src)
+						check(t, err)
+						res, err := client.Do(req)
+						check(t, err)
+						got, err := io.ReadAll(res.Body)
+						res.Body.Close()
+						check(t, err)
+						if res.StatusCode != step.status {
+							t.Fatalf("%s %s", step.verb, res.Status)
+						}
+						if step.status == 200 && (res.ContentLength != int64(len(data)) || (step.verb == "GET" && !bytes.Equal(data, got))) {
+							t.Fatal("wrong object")
+						}
+					}
+				}
+			})
+		}
+	})
+	a := adapterStats(t, endpoint)
+	if a.Connections > 4 || a.Puts != 48 || a.Hits != 48 || a.Misses != 48 || a.ReadBytes != a.WrittenBytes || a.Reuses < 188 {
+		t.Fatalf("pool statistics %+v", a)
+	}
+	t.Logf("concurrent HTTP requests: %+v", a)
 }
