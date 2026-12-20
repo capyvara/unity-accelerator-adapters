@@ -9,7 +9,9 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/signal"
 	"strconv"
+	"syscall"
 	"time"
 )
 
@@ -85,15 +87,19 @@ func main() {
 	port := flag.Int("port", 19090, "HTTP port on 127.0.0.1")
 	backend := flag.Int("accelerator-port", 21080, "Accelerator TCP port on 127.0.0.1")
 	ns := flag.String("namespace", "sccache-prototype", "dedicated Accelerator namespace")
+	workers := flag.Int("concurrency", 8, "maximum parallel Accelerator connections")
+	host := flag.String("accelerator-host", "127.0.0.1", "trusted plaintext Accelerator host")
+	timeout := flag.Duration("timeout", 60*time.Second, "queue and operation deadline")
 	flag.Parse()
-	if *ns == "" || *port < 0 || *port > 65535 || *backend < 1 || *backend > 65535 || flag.NArg() != 0 {
+	if *workers < 1 || *workers > 1024 || *timeout <= 0 || *host == "" || *ns == "" || *port < 0 || *port > 65535 || *backend < 1 || *backend > 65535 || flag.NArg() != 0 {
 		flag.Usage()
 		os.Exit(2)
 	}
 	addr := func(p int) string { return net.JoinHostPort("127.0.0.1", strconv.Itoa(p)) }
+	pool := newPool(net.JoinHostPort(*host, strconv.Itoa(*backend)), *workers, *timeout)
 	server := http.Server{
 		Addr:              addr(*port),
-		Handler:           handler(accelerator{address: addr(*backend), namespace: *ns}),
+		Handler:           handler(accelerator{pool, *ns}),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      90 * time.Second,
@@ -103,6 +109,22 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	log.Printf("http://%s -> Accelerator %s (%s)", ln.Addr(), addr(*backend), *ns)
-	log.Fatal(server.Serve(ln))
+	log.Printf("http://%s -> Accelerator %s (%s)", ln.Addr(), pool.address, *ns)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	done := make(chan error, 1)
+	go func() { done <- server.Serve(ln) }()
+	select {
+	case err := <-done:
+		log.Fatal(err)
+	case <-ctx.Done():
+	}
+	deadline, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if err := server.Shutdown(deadline); err != nil {
+		server.Close()
+		log.Fatal(err)
+	}
+	pool.close()
+	log.Printf("Accelerator connections opened=%d reused=%d", pool.opened.Load(), pool.reused.Load())
 }

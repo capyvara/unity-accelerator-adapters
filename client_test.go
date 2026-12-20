@@ -30,13 +30,13 @@ func TestReadObject(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			buf := new(bytes.Buffer)
 			first := &wire.GetResponse{Namespace: "ns", Key: "/key", Size: tt.size, Value: part, Checksum: checksum}
-			if err := send(buf, first, true); err != nil {
+			if err := send(buf, 1, first, true); err != nil {
 				t.Fatal(err)
 			}
-			if err := send(buf, &wire.Chunk{Offset: tt.offset, Value: part, Checksum: tt.crc}, false); err != nil {
+			if err := send(buf, 1, &wire.Chunk{Offset: tt.offset, Value: part, Checksum: tt.crc}, false); err != nil {
 				t.Fatal(err)
 			}
-			data, err := readObject(buf, "ns", "/key")
+			data, err := readObject(buf, 1, "ns", "/key")
 			if tt.valid {
 				if err != nil || string(data) != "abcabc" {
 					t.Fatalf("%q %v", data, err)
@@ -51,10 +51,10 @@ func TestReadObject(t *testing.T) {
 func TestMissCodes(t *testing.T) {
 	for _, code := range []wire.GetResponse_Result{wire.GetResponse_NAMESPACE_NOT_FOUND, wire.GetResponse_KEY_NOT_FOUND, wire.GetResponse_DENIED, wire.GetResponse_ERROR} {
 		buf := new(bytes.Buffer)
-		if err := send(buf, &wire.GetResponse{Code: code}, false); err != nil {
+		if err := send(buf, 1, &wire.GetResponse{Code: code}, false); err != nil {
 			t.Fatal(err)
 		}
-		_, err := readObject(buf, "ns", "key")
+		_, err := readObject(buf, 1, "ns", "key")
 		missing := code == wire.GetResponse_NAMESPACE_NOT_FOUND || code == wire.GetResponse_KEY_NOT_FOUND
 		if err == nil || errors.Is(err, errMiss) != missing {
 			t.Errorf("code %v: %v", code, err)
@@ -65,15 +65,15 @@ func TestMissCodes(t *testing.T) {
 func TestInvalidFrame(t *testing.T) {
 	for _, n := range []uint32{0, 10, maxFrame + 1} {
 		buf := bytes.NewReader(binary.LittleEndian.AppendUint32(nil, n))
-		if _, err := receive(buf, new(wire.GetResponse)); err == nil {
+		if _, err := receive(buf, 1, new(wire.GetResponse)); err == nil {
 			t.Errorf("accepted empty frame announcing %d", n)
 		}
 	}
 	buf := new(bytes.Buffer)
-	if err := send(buf, &wire.PutResponse{}, false); err != nil {
+	if err := send(buf, 1, &wire.PutResponse{}, false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := receive(buf, new(wire.GetResponse)); err == nil {
+	if _, err := receive(buf, 1, new(wire.GetResponse)); err == nil {
 		t.Error("accepted wrong response type")
 	}
 }

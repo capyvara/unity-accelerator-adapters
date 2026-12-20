@@ -113,7 +113,8 @@ func TestIntegration(t *testing.T) {
 	}
 	t.Logf("Accelerator %s %s", addr, bytes.TrimSpace(version))
 
-	a := accelerator{addr, "sccache-prototype"}
+	a := accelerator{newPool(addr, 1, 20*time.Second), "sccache-prototype"}
+	t.Cleanup(a.close)
 	if _, err := a.Get(t.Context(), "/missing"); !errors.Is(err, errMiss) {
 		t.Fatalf("missing key: %v", err)
 	}
@@ -137,6 +138,9 @@ func TestIntegration(t *testing.T) {
 		t.Logf("Go ↔ Unity CLI: %d bytes", n)
 	}
 
+	if a.opened.Load() != 1 || a.reused.Load() < 12 {
+		t.Fatalf("expected one persistent socket, opened=%d reused=%d", a.opened.Load(), a.reused.Load())
+	}
 	// Keep compilation inputs identical, including the absolute output path.
 	check(t, os.WriteFile("sample.cpp", []byte("int twice(int n) { return n * 2; }\n"), 0600))
 	compiler, err := exec.LookPath("clang++")
