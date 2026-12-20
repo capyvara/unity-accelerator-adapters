@@ -113,6 +113,8 @@ Build a macOS Apple Silicon player with the IL2CPP scripting backend in
 your Unity project. Use the Unity Hub editor version listed in
 `ProjectSettings/ProjectVersion.txt`. The replay expects generated C++ files
 under `Library/Bee/artifacts/MacStandalonePlayerBuildProgram/il2cppOutput/cpp`.
+On a fresh checkout, allow time for code generation and any Burst compilation
+passes. Only the generated C++ files and matching editor headers are used.
 
 From the adapter repository, point `UNITY_PROJECT` at the folder containing
 `Assets` and `ProjectSettings`.
