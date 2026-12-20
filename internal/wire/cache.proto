@@ -42,3 +42,15 @@ message PutResponse {
   }
   Result code = 1;
 }
+
+message HeadRequest {
+  string namespace = 1;
+  string key = 2;
+}
+
+message HeadResponse {
+  GetResponse.Result code = 1;
+  string namespace = 2;
+  string key = 3;
+  uint64 size = 4;
+}

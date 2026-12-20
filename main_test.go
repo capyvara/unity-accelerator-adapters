@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
+	"net/http"
 	"net/http/httptest"
 	"testing"
 )
@@ -14,24 +16,36 @@ type testCache struct {
 	err  error
 }
 
-func (c *testCache) Put(_ context.Context, key string, value []byte) error {
-	c.key, c.data = key, value
+func (c *testCache) Put(_ context.Context, key string, size int64, r io.Reader) error {
+	c.key = key
+	c.data, _ = io.ReadAll(r)
 	return c.err
 }
-
-func (c *testCache) Get(_ context.Context, key string) ([]byte, error) {
+func (c *testCache) Head(_ context.Context, key string) (uint64, error) {
 	if c.err != nil {
-		return nil, c.err
+		return 0, c.err
 	}
 	if key != c.key {
-		return nil, errMiss
+		return 0, errMiss
 	}
-	return c.data, nil
+	return uint64(len(c.data)), nil
+}
+func (c *testCache) Get(ctx context.Context, key string, begin beginObject) error {
+	size, err := c.Head(ctx, key)
+	if err != nil {
+		return err
+	}
+	w, err := begin(size)
+	if err != nil {
+		return err
+	}
+	_, err = w.Write(c.data)
+	return err
 }
 
 func TestCacheHTTP(t *testing.T) {
 	store := new(testCache)
-	h := handler(store)
+	h := handler(store, 4)
 	const path = "/prefix/a/b/c/stuff%2Fencoded"
 	data := []byte{0, 255, 13, 10}
 	request := func(method, path string, want int) *httptest.ResponseRecorder {
@@ -67,9 +81,49 @@ func TestRejectOversize(t *testing.T) {
 	store := new(testCache)
 	w := httptest.NewRecorder()
 	req := httptest.NewRequest("PUT", "/large", nil)
-	req.ContentLength = maxObject + 1
-	handler(store).ServeHTTP(w, req)
+	req.ContentLength = 5
+	handler(store, 4).ServeHTTP(w, req)
 	if w.Code != 413 || store.key != "" {
 		t.Fatal("oversized upload reached backend")
+	}
+}
+
+type brokenStream struct{ testCache }
+
+func (brokenStream) Get(_ context.Context, _ string, begin beginObject) error {
+	w, err := begin(10)
+	if err != nil {
+		return err
+	}
+	w.Write([]byte("abc"))
+	return io.ErrUnexpectedEOF
+}
+
+func TestInterruptedResponse(t *testing.T) {
+	w := httptest.NewRecorder()
+	defer func() {
+		if recover() != http.ErrAbortHandler || w.Body.String() != "abc" {
+			t.Fatal("partial stream must abort without appending an error body")
+		}
+	}()
+	handler(&brokenStream{}, 0).ServeHTTP(w, httptest.NewRequest("GET", "/partial", nil))
+}
+
+func TestLengthPolicy(t *testing.T) {
+	store := &testCache{key: "/key", data: []byte("abc")}
+	for _, tc := range []struct {
+		method string
+		limit  int64
+		status int
+	}{
+		{"HEAD", 2, 413}, {"GET", 2, 413}, {"GET", 0, 200}, {"GET", 3, 200}, {"PUT", 0, 411},
+	} {
+		req := httptest.NewRequest(tc.method, "/key", nil)
+		req.ContentLength = -1
+		w := httptest.NewRecorder()
+		handler(store, tc.limit).ServeHTTP(w, req)
+		if w.Code != tc.status {
+			t.Errorf("%s limit %d: %d", tc.method, tc.limit, w.Code)
+		}
 	}
 }

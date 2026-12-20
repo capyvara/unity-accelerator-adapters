@@ -24,6 +24,7 @@ type session struct {
 	net.Conn
 	id        uint32
 	idleSince time.Time
+	published bool
 }
 
 func newPool(address string, n int, timeout time.Duration) *pool {
@@ -102,6 +103,7 @@ func (p *pool) exchange(ctx context.Context, retryRead bool, fn func(*session) e
 		}
 		if err == nil {
 			s.id++
+			s.published = false
 			err = fn(s)
 		}
 		// Never return a cancelled or partially consumed stream to another caller.
@@ -110,12 +112,13 @@ func (p *pool) exchange(ctx context.Context, retryRead bool, fn func(*session) e
 			s.idleSince = time.Now()
 			return err
 		}
+		published := s.published
 		s.Close()
 		s = nil
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if !reused || !retryRead || !isDisconnect(err) {
+		if !reused || published || !retryRead || !isDisconnect(err) {
 			return err
 		}
 		// A peer can close an idle socket before we reuse it. Only replay

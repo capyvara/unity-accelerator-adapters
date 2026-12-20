@@ -5,10 +5,13 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -115,7 +118,7 @@ func TestIntegration(t *testing.T) {
 
 	a := accelerator{newPool(addr, 1, 20*time.Second), "sccache-prototype"}
 	t.Cleanup(a.close)
-	if _, err := a.Get(t.Context(), "/missing"); !errors.Is(err, errMiss) {
+	if err := a.Get(t.Context(), "/missing", nil); !errors.Is(err, errMiss) {
 		t.Fatalf("missing key: %v", err)
 	}
 	for _, n := range []int{1, chunkSize - 1, chunkSize, chunkSize + 1, chunkSize * 2, chunkSize*3 + 7} {
@@ -124,13 +127,20 @@ func TestIntegration(t *testing.T) {
 		for i := range data {
 			data[i] = byte(i*37 + i/127)
 		}
-		check(t, a.Put(t.Context(), key, data))
+		check(t, a.Put(t.Context(), key, int64(n), bytes.NewReader(data)))
 		if got := run(t, cli, "cache", "get", addr, a.namespace, key); !bytes.Equal(got, data) {
 			t.Fatalf("CLI read mismatch for %d bytes", n)
 		}
 		check(t, os.WriteFile("fixture", data, 0600))
 		run(t, cli, "cache", "put", addr, a.namespace, key+"-cli", "fixture")
-		got, err := a.Get(t.Context(), key+"-cli")
+		size, err := a.Head(t.Context(), key+"-cli")
+		check(t, err)
+		if size != uint64(n) {
+			t.Fatal("HEAD size mismatch")
+		}
+		var out bytes.Buffer
+		err = a.Get(t.Context(), key+"-cli", func(uint64) (io.Writer, error) { return &out, nil })
+		got := out.Bytes()
 		check(t, err)
 		if !bytes.Equal(got, data) {
 			t.Fatalf("Go read mismatch for %d bytes", n)
@@ -138,9 +148,35 @@ func TestIntegration(t *testing.T) {
 		t.Logf("Go ↔ Unity CLI: %d bytes", n)
 	}
 
-	if a.opened.Load() != 1 || a.reused.Load() < 12 {
+	if a.opened.Load() != 1 || a.reused.Load() < 18 {
 		t.Fatalf("expected one persistent socket, opened=%d reused=%d", a.opened.Load(), a.reused.Load())
 	}
+	t.Run("stream", func(t *testing.T) {
+		endpoint := start(t, `http://127\.0\.0\.1:[0-9]+`, adapter, "-port", "0", "-accelerator-port", port)
+		const size = 65 << 20
+		want := sha256.New()
+		req, err := http.NewRequestWithContext(t.Context(), "PUT", endpoint+"/large", io.TeeReader(io.LimitReader(pattern{}, size), want))
+		check(t, err)
+		req.ContentLength = size
+		client := http.Client{Timeout: 45 * time.Second}
+		resp, err := client.Do(req)
+		check(t, err)
+		resp.Body.Close()
+		if resp.StatusCode != 201 {
+			t.Fatal(resp.Status)
+		}
+		resp, err = client.Get(endpoint + "/large")
+		check(t, err)
+		defer resp.Body.Close()
+		got := sha256.New()
+		n, err := io.Copy(got, resp.Body)
+		check(t, err)
+		if resp.StatusCode != 200 || n != size || !bytes.Equal(got.Sum(nil), want.Sum(nil)) {
+			t.Fatal("large transfer mismatch")
+		}
+		t.Logf("verified %d bytes over HTTP", n)
+	})
+
 	// Keep compilation inputs identical, including the absolute output path.
 	check(t, os.WriteFile("sample.cpp", []byte("int twice(int n) { return n * 2; }\n"), 0600))
 	compiler, err := exec.LookPath("clang++")
@@ -222,4 +258,13 @@ func readStats(t *testing.T, waitForWrite bool) cacheStats {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
+}
+
+type pattern struct{}
+
+func (pattern) Read(b []byte) (int, error) {
+	for i := range b {
+		b[i] = byte(i * 17)
+	}
+	return len(b), nil
 }

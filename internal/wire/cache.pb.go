@@ -386,6 +386,126 @@ func (x *PutResponse) GetCode() PutResponse_Result {
 	return PutResponse_OK
 }
 
+type HeadRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Namespace     string                 `protobuf:"bytes,1,opt,name=namespace,proto3" json:"namespace,omitempty"`
+	Key           string                 `protobuf:"bytes,2,opt,name=key,proto3" json:"key,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *HeadRequest) Reset() {
+	*x = HeadRequest{}
+	mi := &file_internal_wire_cache_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *HeadRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*HeadRequest) ProtoMessage() {}
+
+func (x *HeadRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_wire_cache_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use HeadRequest.ProtoReflect.Descriptor instead.
+func (*HeadRequest) Descriptor() ([]byte, []int) {
+	return file_internal_wire_cache_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *HeadRequest) GetNamespace() string {
+	if x != nil {
+		return x.Namespace
+	}
+	return ""
+}
+
+func (x *HeadRequest) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+type HeadResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Code          GetResponse_Result     `protobuf:"varint,1,opt,name=code,proto3,enum=CacheServer.GetResponse_Result" json:"code,omitempty"`
+	Namespace     string                 `protobuf:"bytes,2,opt,name=namespace,proto3" json:"namespace,omitempty"`
+	Key           string                 `protobuf:"bytes,3,opt,name=key,proto3" json:"key,omitempty"`
+	Size          uint64                 `protobuf:"varint,4,opt,name=size,proto3" json:"size,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *HeadResponse) Reset() {
+	*x = HeadResponse{}
+	mi := &file_internal_wire_cache_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *HeadResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*HeadResponse) ProtoMessage() {}
+
+func (x *HeadResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_internal_wire_cache_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use HeadResponse.ProtoReflect.Descriptor instead.
+func (*HeadResponse) Descriptor() ([]byte, []int) {
+	return file_internal_wire_cache_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *HeadResponse) GetCode() GetResponse_Result {
+	if x != nil {
+		return x.Code
+	}
+	return GetResponse_OK
+}
+
+func (x *HeadResponse) GetNamespace() string {
+	if x != nil {
+		return x.Namespace
+	}
+	return ""
+}
+
+func (x *HeadResponse) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *HeadResponse) GetSize() uint64 {
+	if x != nil {
+		return x.Size
+	}
+	return 0
+}
+
 var File_internal_wire_cache_proto protoreflect.FileDescriptor
 
 const file_internal_wire_cache_proto_rawDesc = "" +
@@ -424,7 +544,15 @@ const file_internal_wire_cache_proto_rawDesc = "" +
 	"\n" +
 	"SUPERSEDED\x10\x02\x12\n" +
 	"\n" +
-	"\x06DENIED\x10\x03B(Z&unity-accelerator-webdav/internal/wireb\x06proto3"
+	"\x06DENIED\x10\x03\"=\n" +
+	"\vHeadRequest\x12\x1c\n" +
+	"\tnamespace\x18\x01 \x01(\tR\tnamespace\x12\x10\n" +
+	"\x03key\x18\x02 \x01(\tR\x03key\"\x87\x01\n" +
+	"\fHeadResponse\x123\n" +
+	"\x04code\x18\x01 \x01(\x0e2\x1f.CacheServer.GetResponse.ResultR\x04code\x12\x1c\n" +
+	"\tnamespace\x18\x02 \x01(\tR\tnamespace\x12\x10\n" +
+	"\x03key\x18\x03 \x01(\tR\x03key\x12\x12\n" +
+	"\x04size\x18\x04 \x01(\x04R\x04sizeB(Z&unity-accelerator-webdav/internal/wireb\x06proto3"
 
 var (
 	file_internal_wire_cache_proto_rawDescOnce sync.Once
@@ -439,7 +567,7 @@ func file_internal_wire_cache_proto_rawDescGZIP() []byte {
 }
 
 var file_internal_wire_cache_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_internal_wire_cache_proto_msgTypes = make([]protoimpl.MessageInfo, 4)
+var file_internal_wire_cache_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
 var file_internal_wire_cache_proto_goTypes = []any{
 	(GetResponse_Result)(0), // 0: CacheServer.GetResponse.Result
 	(PutResponse_Result)(0), // 1: CacheServer.PutResponse.Result
@@ -447,15 +575,18 @@ var file_internal_wire_cache_proto_goTypes = []any{
 	(*GetResponse)(nil),     // 3: CacheServer.GetResponse
 	(*PutRequest)(nil),      // 4: CacheServer.PutRequest
 	(*PutResponse)(nil),     // 5: CacheServer.PutResponse
+	(*HeadRequest)(nil),     // 6: CacheServer.HeadRequest
+	(*HeadResponse)(nil),    // 7: CacheServer.HeadResponse
 }
 var file_internal_wire_cache_proto_depIdxs = []int32{
 	0, // 0: CacheServer.GetResponse.code:type_name -> CacheServer.GetResponse.Result
 	1, // 1: CacheServer.PutResponse.code:type_name -> CacheServer.PutResponse.Result
-	2, // [2:2] is the sub-list for method output_type
-	2, // [2:2] is the sub-list for method input_type
-	2, // [2:2] is the sub-list for extension type_name
-	2, // [2:2] is the sub-list for extension extendee
-	0, // [0:2] is the sub-list for field type_name
+	0, // 2: CacheServer.HeadResponse.code:type_name -> CacheServer.GetResponse.Result
+	3, // [3:3] is the sub-list for method output_type
+	3, // [3:3] is the sub-list for method input_type
+	3, // [3:3] is the sub-list for extension type_name
+	3, // [3:3] is the sub-list for extension extendee
+	0, // [0:3] is the sub-list for field type_name
 }
 
 func init() { file_internal_wire_cache_proto_init() }
@@ -469,7 +600,7 @@ func file_internal_wire_cache_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_internal_wire_cache_proto_rawDesc), len(file_internal_wire_cache_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   4,
+			NumMessages:   6,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

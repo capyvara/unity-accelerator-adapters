@@ -16,7 +16,6 @@ import (
 const (
 	chunkSize = 60 << 10
 	maxFrame  = 1 << 20
-	maxObject = 64 << 20
 )
 
 var errMiss = errors.New("cache miss")
@@ -72,24 +71,36 @@ func receive(r io.Reader, id uint32, msg proto.Message) (bool, error) {
 	return seg.Continues, seg.Payload.UnmarshalTo(msg)
 }
 
-func (a accelerator) Put(ctx context.Context, key string, data []byte) error {
-	return a.exchange(ctx, false, func(conn *session) error {
-		end := min(chunkSize, len(data))
-		first := &wire.PutRequest{Namespace: a.namespace, Key: key, Size: uint64(len(data)),
-			Value: data[:end], Checksum: crc32.ChecksumIEEE(data[:end])}
-		if err := send(conn, conn.id, first, end < len(data)); err != nil {
-			return err
-		}
-		for start := end; start < len(data); start += chunkSize {
-			end = min(start+chunkSize, len(data))
-			part := data[start:end]
-			chunk := &wire.Chunk{Offset: uint64(start), Value: part, Checksum: crc32.ChecksumIEEE(part)}
-			if err := send(conn, conn.id, chunk, end < len(data)); err != nil {
+var errUpload = errors.New("incomplete upload")
+
+func (a accelerator) Put(ctx context.Context, key string, size int64, src io.Reader) error {
+	if size < 0 {
+		return errUpload
+	}
+	return a.exchange(ctx, false, func(s *session) error {
+		buf := make([]byte, min(size, chunkSize))
+		for offset := int64(0); ; {
+			part := buf[:min(int64(len(buf)), size-offset)]
+			if _, err := io.ReadFull(src, part); err != nil {
+				return fmt.Errorf("%w: %v", errUpload, err)
+			}
+			crc := crc32.ChecksumIEEE(part)
+			var msg proto.Message
+			if offset == 0 {
+				msg = &wire.PutRequest{Namespace: a.namespace, Key: key, Size: uint64(size), Value: part, Checksum: crc}
+			} else {
+				msg = &wire.Chunk{Offset: uint64(offset), Value: part, Checksum: crc}
+			}
+			offset += int64(len(part))
+			if err := send(s, s.id, msg, offset < size); err != nil {
 				return err
+			}
+			if offset == size {
+				break
 			}
 		}
 		var ack wire.PutResponse
-		more, err := receive(conn, conn.id, &ack)
+		more, err := receive(s, s.id, &ack)
 		if err != nil {
 			return err
 		}
@@ -100,60 +111,98 @@ func (a accelerator) Put(ctx context.Context, key string, data []byte) error {
 	})
 }
 
-func (a accelerator) Get(ctx context.Context, key string) ([]byte, error) {
-	var data []byte
-	err := a.exchange(ctx, true, func(conn *session) error {
-		if err := send(conn, conn.id, &wire.GetRequest{Namespace: a.namespace, Key: key}, false); err != nil {
-			return err
-		}
-		var err error
-		data, err = readObject(conn, conn.id, a.namespace, key)
-		return err
-	})
-	return data, err
+func checkResult(code wire.GetResponse_Result, more bool) error {
+	if code == wire.GetResponse_OK {
+		return nil
+	}
+	if !more && (code == wire.GetResponse_KEY_NOT_FOUND || code == wire.GetResponse_NAMESPACE_NOT_FOUND) {
+		return errMiss
+	}
+	return fmt.Errorf("Accelerator read failed: %s", code)
 }
 
-func readObject(r io.Reader, id uint32, namespace, key string) ([]byte, error) {
+func (a accelerator) Head(ctx context.Context, key string) (uint64, error) {
+	var res wire.HeadResponse
+	err := a.exchange(ctx, true, func(s *session) error {
+		if err := send(s, s.id, &wire.HeadRequest{Namespace: a.namespace, Key: key}, false); err != nil {
+			return err
+		}
+		more, err := receive(s, s.id, &res)
+		if err != nil {
+			return err
+		}
+		if err := checkResult(res.Code, more); err != nil {
+			return err
+		}
+		if more || res.Key != key || res.Namespace != a.namespace {
+			return errors.New("invalid HEAD metadata")
+		}
+		return nil
+	})
+	return res.Size, err
+}
+
+// begin publishes the total length only after the first chunk has passed
+// validation. A late failure must interrupt the HTTP stream, never replay it.
+type beginObject func(size uint64) (io.Writer, error)
+
+func (a accelerator) Get(ctx context.Context, key string, begin beginObject) error {
+	return a.exchange(ctx, true, func(s *session) error {
+		if err := send(s, s.id, &wire.GetRequest{Namespace: a.namespace, Key: key}, false); err != nil {
+			return err
+		}
+		return readObject(s, s.id, a.namespace, key, func(size uint64) (io.Writer, error) {
+			s.published = true
+			return begin(size)
+		})
+	})
+}
+
+func readObject(r io.Reader, id uint32, namespace, key string, begin beginObject) error {
 	var res wire.GetResponse
 	more, err := receive(r, id, &res)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	switch res.Code {
-	case wire.GetResponse_KEY_NOT_FOUND, wire.GetResponse_NAMESPACE_NOT_FOUND:
-		return nil, errMiss
-	case wire.GetResponse_OK:
-	default:
-		return nil, fmt.Errorf("GET failed: %s", res.Code)
+	if err := checkResult(res.Code, more); err != nil {
+		return err
 	}
-	if res.Key != key || res.Namespace != namespace || res.Size > maxObject {
-		return nil, errors.New("invalid GET metadata")
+	if res.Key != key || res.Namespace != namespace {
+		return errors.New("invalid GET metadata")
 	}
-	data := make([]byte, 0, int(res.Size))
-	part, checksum := res.Value, res.Checksum
+	var dst io.Writer
+	var offset uint64
+	part, crc := res.Value, res.Checksum
 	for {
-		if len(part) > cap(data)-len(data) || crc32.ChecksumIEEE(part) != checksum {
-			return nil, errors.New("invalid GET length or checksum")
+		n := uint64(len(part))
+		if n > res.Size-offset || (more && n == 0) || more != (offset+n < res.Size) || crc32.ChecksumIEEE(part) != crc {
+			return errors.New("invalid GET length, continuation or checksum")
 		}
-		data = append(data, part...)
-		if !more {
-			break
+		if dst == nil {
+			dst, err = begin(res.Size)
+			if err != nil {
+				return err
+			}
 		}
-		if len(part) == 0 || len(data) == cap(data) {
-			return nil, errors.New("unexpected continuation")
-		}
-		var chunk wire.Chunk
-		more, err = receive(r, id, &chunk)
+		written, err := dst.Write(part)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		if chunk.Offset != uint64(len(data)) {
-			return nil, errors.New("incorrect chunk offset")
+		if written != len(part) {
+			return io.ErrShortWrite
 		}
-		part, checksum = chunk.Value, chunk.Checksum
+		if !more {
+			return nil
+		}
+		offset += n
+		var next wire.Chunk
+		more, err = receive(r, id, &next)
+		if err != nil {
+			return err
+		}
+		if next.Offset != offset {
+			return errors.New("incorrect chunk offset")
+		}
+		part, crc = next.Value, next.Checksum
 	}
-	if uint64(len(data)) != res.Size {
-		return nil, io.ErrUnexpectedEOF
-	}
-	return data, nil
 }

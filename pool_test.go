@@ -102,3 +102,19 @@ func TestPoolCancellation(t *testing.T) {
 		t.Error("recycled cancelled stream")
 	}
 }
+
+func TestNoReplayAfterPublishing(t *testing.T) {
+	p := echoPool(t)
+	if err := p.exchange(t.Context(), false, func(*session) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	calls := 0
+	err := p.exchange(t.Context(), true, func(s *session) error {
+		calls++
+		s.published = true
+		return io.ErrUnexpectedEOF
+	})
+	if !errors.Is(err, io.ErrUnexpectedEOF) || calls != 1 {
+		t.Fatalf("partial response replayed: %v, calls %d", err, calls)
+	}
+}

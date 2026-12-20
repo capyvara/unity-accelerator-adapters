@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"hash/crc32"
+	"io"
 	"testing"
 
 	"unity-accelerator-webdav/internal/wire"
@@ -25,7 +26,6 @@ func TestReadObject(t *testing.T) {
 		{"overlap", 6, 2, checksum, false},
 		{"truncated", 7, 3, checksum, false},
 		{"overflow", 5, 3, checksum, false},
-		{"too large", maxObject + 1, 3, checksum, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			buf := new(bytes.Buffer)
@@ -36,12 +36,14 @@ func TestReadObject(t *testing.T) {
 			if err := send(buf, 1, &wire.Chunk{Offset: tt.offset, Value: part, Checksum: tt.crc}, false); err != nil {
 				t.Fatal(err)
 			}
-			data, err := readObject(buf, 1, "ns", "/key")
+			var out bytes.Buffer
+			err := readObject(buf, 1, "ns", "/key", func(uint64) (io.Writer, error) { return &out, nil })
+			data := out.Bytes()
 			if tt.valid {
 				if err != nil || string(data) != "abcabc" {
 					t.Fatalf("%q %v", data, err)
 				}
-			} else if err == nil || data != nil {
+			} else if err == nil || len(data) > 3 {
 				t.Fatalf("accepted %q: %v", data, err)
 			}
 		})
@@ -54,7 +56,7 @@ func TestMissCodes(t *testing.T) {
 		if err := send(buf, 1, &wire.GetResponse{Code: code}, false); err != nil {
 			t.Fatal(err)
 		}
-		_, err := readObject(buf, 1, "ns", "key")
+		err := readObject(buf, 1, "ns", "key", nil)
 		missing := code == wire.GetResponse_NAMESPACE_NOT_FOUND || code == wire.GetResponse_KEY_NOT_FOUND
 		if err == nil || errors.Is(err, errMiss) != missing {
 			t.Errorf("code %v: %v", code, err)
