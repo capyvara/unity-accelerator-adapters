@@ -7,6 +7,7 @@ import (
 	"log"
 	"math"
 	"net/http"
+	"os"
 	"strconv"
 )
 
@@ -87,7 +88,7 @@ func objectHandler(store cache, limit int64, counts *counters) http.Handler {
 			http.Error(w, err.Error(), http.StatusRequestEntityTooLarge)
 		case errors.Is(err, errUpload):
 			http.Error(w, "invalid upload", http.StatusBadRequest)
-		case errors.Is(err, context.DeadlineExceeded):
+		case errors.Is(err, context.DeadlineExceeded), errors.Is(err, os.ErrDeadlineExceeded):
 			counts.errors.Add(1)
 			http.Error(w, "Accelerator timeout", http.StatusGatewayTimeout)
 		default:

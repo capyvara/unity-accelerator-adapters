@@ -40,6 +40,25 @@ func echoPool(t *testing.T) *pool {
 	return p
 }
 
+func TestSequentialRequestsReuseOneSocket(t *testing.T) {
+	server := echoPool(t)
+	p := newPool(server.address, 8, time.Second)
+	defer p.close()
+	for i := range 16 {
+		if err := p.exchange(t.Context(), false, func(s *session) error {
+			if s.id != uint32(i+1) {
+				t.Errorf("request %d got id %d", i, s.id)
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if p.opened.Load() != 1 || p.reused.Load() != 15 {
+		t.Fatal("sequential requests opened extra connections")
+	}
+}
+
 func TestPoolDisconnect(t *testing.T) {
 	for _, retry := range []bool{false, true} {
 		p := echoPool(t)

@@ -11,12 +11,14 @@ import (
 	"time"
 )
 
-// Each slot owns at most one connection. A request holds it until the last
-// response segment, so streams never interleave on a socket.
+// Acquire a slot before borrowing or dialing a connection. Keeping idle
+// sessions separate lets sequential requests share one socket regardless
+// of the concurrency limit.
 type pool struct {
 	address        string
 	timeout        time.Duration
-	slots          chan *session
+	slots          chan struct{}
+	idle           chan *session
 	opened, reused atomic.Uint64
 }
 
@@ -28,9 +30,9 @@ type session struct {
 }
 
 func newPool(address string, n int, timeout time.Duration) *pool {
-	p := &pool{address: address, timeout: timeout, slots: make(chan *session, n)}
+	p := &pool{address: address, timeout: timeout, slots: make(chan struct{}, n), idle: make(chan *session, n)}
 	for range n {
-		p.slots <- nil
+		p.slots <- struct{}{}
 	}
 	return p
 }
@@ -38,9 +40,11 @@ func newPool(address string, n int, timeout time.Duration) *pool {
 // Close after HTTP shutdown, once no new work can enter the pool.
 func (p *pool) close() {
 	for range cap(p.slots) {
-		if s := <-p.slots; s != nil {
-			s.Close()
-		}
+		<-p.slots
+	}
+	close(p.idle)
+	for s := range p.idle {
+		s.Close()
 	}
 }
 
@@ -76,12 +80,27 @@ func (p *pool) exchange(ctx context.Context, retryRead bool, fn func(*session) e
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
-	case s = <-p.slots:
+	case <-p.slots:
 	}
-	defer func() { p.slots <- s }()
-	if s != nil && (time.Since(s.idleSince) > 30*time.Second || s.id == ^uint32(0)) {
-		s.Close()
-		s = nil
+	defer func() {
+		// A panic in the caller must not recycle a partially consumed stream.
+		if s != nil {
+			s.Close()
+		}
+		p.slots <- struct{}{}
+	}()
+borrow:
+	for {
+		select {
+		case s = <-p.idle:
+			if time.Since(s.idleSince) <= 30*time.Second && s.id != ^uint32(0) {
+				break borrow
+			}
+			s.Close()
+			s = nil
+		default:
+			break borrow
+		}
 	}
 	for {
 		reused := s != nil
@@ -110,6 +129,8 @@ func (p *pool) exchange(ctx context.Context, retryRead bool, fn func(*session) e
 		stopped := stop()
 		if stopped && (err == nil || errors.Is(err, errMiss)) {
 			s.idleSince = time.Now()
+			p.idle <- s
+			s = nil
 			return err
 		}
 		published := s.published

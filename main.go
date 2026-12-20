@@ -15,7 +15,7 @@ import (
 
 func main() {
 	port := flag.Int("port", 19090, "HTTP port on 127.0.0.1")
-	backend := flag.Int("accelerator-port", 21080, "Accelerator TCP port on 127.0.0.1")
+	backend := flag.Int("accelerator-port", 21080, "Accelerator TCP port")
 	ns := flag.String("namespace", "sccache-prototype", "dedicated Accelerator namespace")
 	workers := flag.Int("concurrency", 8, "maximum parallel Accelerator connections")
 	host := flag.String("accelerator-host", "127.0.0.1", "trusted plaintext Accelerator host")
