@@ -1,0 +1,26 @@
+[Unit]
+Description=WebDAV compiler cache backed by Unity Accelerator
+Wants=network-online.target
+After=network-online.target unity-accelerator.service
+
+[Service]
+EnvironmentFile=/etc/default/unity-accelerator-webdav
+ExecStart=/usr/local/bin/unity-accelerator-webdav -listen-ip ${LISTEN_IP} -port 19090 -accelerator-host 127.0.0.1 -accelerator-port 10080 -namespace sccache -concurrency 16
+DynamicUser=yes
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+MemoryMax=512M
+CPUQuota=100%
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=25s
+
+[Install]
+WantedBy=multi-user.target

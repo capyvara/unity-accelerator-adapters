@@ -60,8 +60,7 @@ func objectHandler(store cache, limit int64, counts *counters) http.Handler {
 			} else {
 				err = store.Put(r.Context(), key, r.ContentLength, r.Body)
 				if err == nil {
-					counts.puts.Add(1)
-					counts.writtenBytes.Add(uint64(r.ContentLength))
+					counts.recordPut(uint64(r.ContentLength))
 					w.WriteHeader(http.StatusCreated)
 				}
 			}

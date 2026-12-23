@@ -100,7 +100,12 @@ on loopback. Use a separate namespace for every unrelated experiment.
   connections opened and reused, errors, rejections and current requests.
   These include startup probes. `LatencyBuckets` counts admitted requests
   in disjoint intervals up to each inclusive `LatencyUpperMS` bound, with
-  one final overflow bucket. Subtract snapshots for a test interval. Use sccache's multi-level stats for compiler
+  one final overflow bucket. For the configured `Namespace`, `PutSizeBuckets`
+  and `PutBytesByBucket` count successful uploads and their bytes using
+  inclusive `PutSizeUpperBytes` bounds plus overflow. `MaxPutBytes` is the
+  largest successful upload since startup. Rewrites count again. These
+  counters measure traffic and cannot show current disk occupancy.
+  Subtract snapshots for a test interval. Use sccache's multi-level stats for compiler
   hit rates. Missing keys return 404, backend failures 502 and expired
   operations 504. A late stream failure closes the response early.
 - **Rollout.** Check shared capacity and eviction pressure, interrupted builds,
@@ -143,3 +148,24 @@ It starts a local Accelerator and two isolated sccache daemons. The cold
 pass compiles the sample and waits for uploads. The second pass must
 restore byte-identical objects from WebDAV with an empty disk cache and
 zero compilations. The timings exclude Unity import, linking and packaging.
+
+## Shared Accelerator host
+
+Build with `mise run build-linux`. The [systemd unit](deploy/unity-accelerator-webdav.service)
+expects the binary at `/usr/local/bin/unity-accelerator-webdav` and a line
+`LISTEN_IP=<private IPv4>` in `/etc/default/unity-accelerator-webdav`.
+Install the unit under `/etc/systemd/system`, reload systemd and enable
+`unity-accelerator-webdav.service` with `--now`. Reinstall on replacement hosts.
+
+The example uses loopback port 10080 for Accelerator and the namespace
+`sccache`. Choose a dedicated namespace for each group of trusted builders.
+Restrict TCP 19090 to those builders. Check `/-/stats` from a client and
+verify the configured namespace. Monitor free space because compiler
+objects share storage with Unity assets.
+
+To retire the adapter, switch clients back to their previous cache settings
+and let active builds finish. Run `systemctl disable --now unity-accelerator-webdav`
+and remove the firewall rule for the listener. If you need to remove cached
+objects, confirm the namespace before using Accelerator's
+`cache delete-namespace` command. It permanently deletes every entry in
+that namespace. Agent disk caches are separate.
