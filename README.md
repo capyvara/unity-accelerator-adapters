@@ -1,7 +1,7 @@
 # Unity Accelerator WebDAV adapter for sccache
 
 Use an agent-local Go process to store sccache compiler objects in Unity
-Accelerator. The adapter listens on IPv4 loopback. It talks directly to
+Accelerator. The adapter defaults to IPv4 loopback. It talks directly to
 Accelerator over TCP using Protobuf. The tested versions are sccache 0.21.0
 and Accelerator 1.6.19+g101b198b.
 
@@ -74,6 +74,11 @@ drain requests. Ctrl-C stops the trial Accelerator and discards its cache.
 After all tasks stop, remove only the trial files you no longer need under
 `.local/`. This directory may also hold build outputs.
 
+For a shared test host, bind `-listen-ip` to its private IPv4 address
+and restrict inbound TCP 19090 to the test agents. Wildcards and public
+addresses are rejected. The HTTP listener is plaintext. Keep the backend
+on loopback. Use a separate namespace for every unrelated experiment.
+
 ## Operating limits
 
 - **Trust boundary.** Only share compiler objects among trusted builders.
@@ -93,7 +98,9 @@ After all tasks stop, remove only the trial files you no longer need under
   and CRC32, then checks the write acknowledgement before returning 201.
 - **Monitoring.** GET `/-/stats` returns cumulative operation and byte counts,
   connections opened and reused, errors, rejections and current requests.
-  These include startup probes. Use sccache's multi-level stats for compiler
+  These include startup probes. `LatencyBuckets` counts admitted requests
+  in disjoint intervals up to each inclusive `LatencyUpperMS` bound, with
+  one final overflow bucket. Subtract snapshots for a test interval. Use sccache's multi-level stats for compiler
   hit rates. Missing keys return 404, backend failures 502 and expired
   operations 504. A late stream failure closes the response early.
 - **Rollout.** Check shared capacity and eviction pressure, interrupted builds,

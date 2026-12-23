@@ -5,14 +5,21 @@ import (
 	"encoding/json"
 	"net/http"
 	"sync/atomic"
+	"time"
 )
 
 // Counters contain no object names, URLs, headers, or credentials.
+// Exclusive buckets plus overflow. Include time waiting for a pool slot.
+var latencyBounds = [...]int64{1, 5, 10, 25, 50, 100, 250, 500, 1000, 5000}
+
 type counters struct {
+	latency                                                       [len(latencyBounds) + 1]atomic.Uint64
 	hits, misses, puts, errors, rejected, readBytes, writtenBytes atomic.Uint64
 }
 
 type stats struct {
+	LatencyUpperMS                       [len(latencyBounds)]int64
+	LatencyBuckets                       [len(latencyBounds) + 1]uint64
 	Connections, Reuses                  uint64
 	Hits, Misses, Puts, Errors, Rejected uint64
 	ReadBytes, WrittenBytes              uint64
@@ -39,7 +46,12 @@ func service(a accelerator, limit int64, token string) http.Handler {
 			}
 			w.Header().Set("Content-Type", "application/json")
 			w.Header().Set("Cache-Control", "no-store")
+			var latency [len(latencyBounds) + 1]uint64
+			for i := range latency {
+				latency[i] = c.latency[i].Load()
+			}
 			json.NewEncoder(w).Encode(stats{
+				LatencyUpperMS: latencyBounds, LatencyBuckets: latency,
 				Connections: a.opened.Load(), Reuses: a.reused.Load(),
 				Hits: c.hits.Load(), Misses: c.misses.Load(), Puts: c.puts.Load(),
 				Errors: c.errors.Load(), Rejected: c.rejected.Load(),
@@ -50,7 +62,16 @@ func service(a accelerator, limit int64, token string) http.Handler {
 		}
 		select {
 		case admitted <- struct{}{}:
-			defer func() { <-admitted }()
+			start := time.Now()
+			defer func() {
+				<-admitted
+				elapsed := time.Since(start)
+				i := 0
+				for i < len(latencyBounds) && elapsed > time.Duration(latencyBounds[i])*time.Millisecond {
+					i++
+				}
+				c.latency[i].Add(1)
+			}()
 			objects.ServeHTTP(w, r)
 		default:
 			c.rejected.Add(1)

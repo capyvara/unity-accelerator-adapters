@@ -197,3 +197,34 @@ func TestOverload(t *testing.T) {
 		t.Fatalf("overload response %d", w.Code)
 	}
 }
+
+func TestPilotListener(t *testing.T) {
+	for address, allowed := range map[string]bool{
+		"127.0.0.1": true, "10.0.2.3": true, "172.21.8.3": true, "192.168.1.1": true,
+		"0.0.0.0": false, "::": false, "8.8.8.8": false, "localhost": false,
+	} {
+		if allowedListener(address) != allowed {
+			t.Error(address)
+		}
+	}
+}
+
+func TestLatencyBuckets(t *testing.T) {
+	a := accelerator{newPool("127.0.0.1:0", 1, time.Second), "test"}
+	defer a.close()
+	h := service(a, 0, "")
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("DELETE", "/object", nil))
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("GET", "/-/stats", nil))
+	var snapshot stats
+	if err := json.Unmarshal(w.Body.Bytes(), &snapshot); err != nil {
+		t.Fatal(err)
+	}
+	var total uint64
+	for _, count := range snapshot.LatencyBuckets {
+		total += count
+	}
+	if total != 1 || snapshot.LatencyUpperMS != latencyBounds {
+		t.Fatal(snapshot)
+	}
+}

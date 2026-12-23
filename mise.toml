@@ -44,3 +44,7 @@ fi
 go vet -tags=integration ./...
 go test -race ./...
 """
+
+[tasks.build-linux]
+description = "Build the standalone Linux amd64 adapter for the canary"
+run = "CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o .local/adapter-linux-amd64 ."

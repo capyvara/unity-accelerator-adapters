@@ -6,6 +6,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"strconv"
@@ -13,8 +14,14 @@ import (
 	"time"
 )
 
+func allowedListener(ip string) bool {
+	addr, err := netip.ParseAddr(ip)
+	return err == nil && addr.Is4() && (addr.IsLoopback() || addr.IsPrivate())
+}
+
 func main() {
-	port := flag.Int("port", 19090, "HTTP port on 127.0.0.1")
+	listen := flag.String("listen-ip", "127.0.0.1", "loopback or private IPv4 address for HTTP")
+	port := flag.Int("port", 19090, "HTTP port")
 	backend := flag.Int("accelerator-port", 21080, "Accelerator TCP port")
 	ns := flag.String("namespace", "sccache-prototype", "dedicated Accelerator namespace")
 	workers := flag.Int("concurrency", 8, "maximum parallel Accelerator connections")
@@ -22,11 +29,11 @@ func main() {
 	timeout := flag.Duration("timeout", 60*time.Second, "queue and operation deadline")
 	limit := flag.Int64("max-object-bytes", 0, "optional size cap for reads and writes (0 disables)")
 	flag.Parse()
-	if *limit < 0 || *workers < 1 || *workers > 1024 || *timeout <= 0 || *host == "" || *ns == "" || *port < 0 || *port > 65535 || *backend < 1 || *backend > 65535 || flag.NArg() != 0 {
+	if !allowedListener(*listen) || *limit < 0 || *workers < 1 || *workers > 1024 || *timeout <= 0 || *host == "" || *ns == "" || *port < 0 || *port > 65535 || *backend < 1 || *backend > 65535 || flag.NArg() != 0 {
 		flag.Usage()
 		os.Exit(2)
 	}
-	addr := func(p int) string { return net.JoinHostPort("127.0.0.1", strconv.Itoa(p)) }
+	addr := func(p int) string { return net.JoinHostPort(*listen, strconv.Itoa(p)) }
 	pool := newPool(net.JoinHostPort(*host, strconv.Itoa(*backend)), *workers, *timeout)
 	server := http.Server{
 		Addr:              addr(*port),
