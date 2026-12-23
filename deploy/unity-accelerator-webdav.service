@@ -4,8 +4,11 @@ Wants=network-online.target
 After=network-online.target unity-accelerator.service
 
 [Service]
-EnvironmentFile=/etc/default/unity-accelerator-webdav
-ExecStart=/usr/local/bin/unity-accelerator-webdav -listen-ip ${LISTEN_IP} -port 19090 -accelerator-host 127.0.0.1 -accelerator-port 10080 -namespace sccache -concurrency 16
+EnvironmentFile=/var/lib/unity-accelerator-webdav/unity-accelerator-webdav.cfg
+ExecStart=/opt/unity-accelerator-webdav/unity-accelerator-webdav \
+    -listen-ip ${LISTEN_IP} -port ${LISTEN_PORT} \
+    -accelerator-host ${ACCELERATOR_HOST} -accelerator-port ${ACCELERATOR_PORT} \
+    -namespace ${NAMESPACE} -concurrency ${CONCURRENCY}
 DynamicUser=yes
 NoNewPrivileges=yes
 ProtectSystem=strict

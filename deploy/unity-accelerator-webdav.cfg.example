@@ -1,0 +1,7 @@
+# Set the private IPv4 address of the Accelerator host before starting.
+LISTEN_IP=
+LISTEN_PORT=19090
+ACCELERATOR_HOST=127.0.0.1
+ACCELERATOR_PORT=10080
+NAMESPACE=sccache
+CONCURRENCY=16

@@ -151,11 +151,15 @@ zero compilations. The timings exclude Unity import, linking and packaging.
 
 ## Shared Accelerator host
 
-Build with `mise run build-linux`. The [systemd unit](deploy/unity-accelerator-webdav.service)
-expects the binary at `/usr/local/bin/unity-accelerator-webdav` and a line
-`LISTEN_IP=<private IPv4>` in `/etc/default/unity-accelerator-webdav`.
-Install the unit under `/etc/systemd/system`, reload systemd and enable
-`unity-accelerator-webdav.service` with `--now`. Reinstall on replacement hosts.
+Build with `mise run build-linux` and install `.local/adapter-linux-amd64` as
+`/opt/unity-accelerator-webdav/unity-accelerator-webdav` (root, 0755).
+Copy the [environment file](deploy/unity-accelerator-webdav.cfg.example) to
+`/var/lib/unity-accelerator-webdav/unity-accelerator-webdav.cfg` (root, 0600)
+and set `LISTEN_IP` to the host's private IPv4 address. Install the
+[systemd unit](deploy/unity-accelerator-webdav.service) in `/etc/systemd/system`,
+run `systemctl daemon-reload` and `systemctl enable --now unity-accelerator-webdav`.
+After editing the configuration, run `systemctl restart unity-accelerator-webdav`.
+View logs with `journalctl -u unity-accelerator-webdav`. Reinstall on replacement hosts.
 
 The example uses loopback port 10080 for Accelerator and the namespace
 `sccache`. Choose a dedicated namespace for each group of trusted builders.
