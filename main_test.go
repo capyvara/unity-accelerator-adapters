@@ -228,26 +228,3 @@ func TestLatencyBuckets(t *testing.T) {
 		t.Fatal(snapshot)
 	}
 }
-
-func TestUploadHistogram(t *testing.T) {
-	var c counters
-	store := new(testCache)
-	h := objectHandler(store, 0, &c)
-	for _, n := range []int{0, 1024, 1025} {
-		w := httptest.NewRecorder()
-		h.ServeHTTP(w, httptest.NewRequest("PUT", "/key", bytes.NewReader(make([]byte, n))))
-		if w.Code != http.StatusCreated {
-			t.Fatal(w.Code)
-		}
-	}
-	store.err = errUpload
-	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("PUT", "/key", strings.NewReader("failed")))
-	const large = (256 << 20) + 1
-	c.recordPut(large)
-	s := c.uploadSnapshot()
-	if s.Puts != 4 || s.WrittenBytes != 2049+large || s.MaxPutBytes != large ||
-		s.PutSizeBuckets[0] != 2 || s.PutSizeBuckets[1] != 1 || s.PutSizeBuckets[len(sizeBounds)] != 1 ||
-		s.PutBytesByBucket[0] != 1024 || s.PutBytesByBucket[1] != 1025 || s.PutBytesByBucket[len(sizeBounds)] != large {
-		t.Fatalf("unexpected PUT statistics: %+v", s)
-	}
-}

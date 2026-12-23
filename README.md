@@ -100,12 +100,8 @@ on loopback. Use a separate namespace for every unrelated experiment.
   connections opened and reused, errors, rejections and current requests.
   These include startup probes. `LatencyBuckets` counts admitted requests
   in disjoint intervals up to each inclusive `LatencyUpperMS` bound, with
-  one final overflow bucket. For the configured `Namespace`, `PutSizeBuckets`
-  and `PutBytesByBucket` count successful uploads and their bytes using
-  inclusive `PutSizeUpperBytes` bounds plus overflow. `MaxPutBytes` is the
-  largest successful upload since startup. Rewrites count again. These
-  counters measure traffic and cannot show current disk occupancy.
-  Subtract snapshots for a test interval. Use sccache's multi-level stats for compiler
+  one final overflow bucket. Subtract snapshots for a test interval.
+  Use sccache's multi-level stats for compiler
   hit rates. Missing keys return 404, backend failures 502 and expired
   operations 504. A late stream failure closes the response early.
 - **Rollout.** Check shared capacity and eviction pressure, interrupted builds,
