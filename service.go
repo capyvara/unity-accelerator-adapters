@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"sync/atomic"
 	"time"
+
+	"unity-accelerator-webdav/internal/accelerator"
 )
 
 // Counters contain no object names, URLs, headers, or credentials.
@@ -27,12 +29,12 @@ type stats struct {
 	InFlight                             int
 }
 
-func service(a accelerator, limit int64, token string) http.Handler {
+func service(a accelerator.Client, limit int64, token string) http.Handler {
 	var c counters
 	objects := objectHandler(a, limit, &c)
 	// Bound waiting callers as well as active transfers. A slow backend
 	// shouldn't leave an unbounded queue of compiler requests.
-	admitted := make(chan struct{}, 4*cap(a.slots))
+	admitted := make(chan struct{}, 4*a.Capacity())
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if token != "" && subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+token)) != 1 {
 			w.Header().Set("WWW-Authenticate", "Bearer")
@@ -52,9 +54,9 @@ func service(a accelerator, limit int64, token string) http.Handler {
 				latency[i] = c.latency[i].Load()
 			}
 			json.NewEncoder(w).Encode(stats{
-				Namespace:      a.namespace,
+				Namespace:      a.Namespace,
 				LatencyUpperMS: latencyBounds, LatencyBuckets: latency,
-				Connections: a.opened.Load(), Reuses: a.reused.Load(),
+				Connections: a.Opened.Load(), Reuses: a.Reused.Load(),
 				Hits: c.hits.Load(), Misses: c.misses.Load(), Puts: c.puts.Load(),
 				Errors: c.errors.Load(), Rejected: c.rejected.Load(),
 				ReadBytes: c.readBytes.Load(), WrittenBytes: c.writtenBytes.Load(),

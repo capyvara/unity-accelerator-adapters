@@ -20,6 +20,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"unity-accelerator-webdav/internal/accelerator"
 )
 
 func check(t *testing.T, err error) {
@@ -134,23 +136,23 @@ func localServer(t *testing.T) (dir, cli, adapter, addr, port string) {
 
 func TestIntegration(t *testing.T) {
 	dir, cli, adapter, addr, port := localServer(t)
-	a := accelerator{newPool(addr, 1, 20*time.Second), "sccache-prototype"}
-	t.Cleanup(a.close)
-	if err := a.Get(t.Context(), "/missing", nil); !errors.Is(err, errMiss) {
+	a := accelerator.New(addr, "sccache-prototype", 1, 20*time.Second)
+	t.Cleanup(a.Close)
+	if err := a.Get(t.Context(), "/missing", nil); !errors.Is(err, accelerator.ErrMiss) {
 		t.Fatalf("missing key: %v", err)
 	}
-	for _, n := range []int{1, chunkSize - 1, chunkSize, chunkSize + 1, chunkSize * 2, chunkSize*3 + 7} {
+	for _, n := range []int{1, accelerator.ChunkSize - 1, accelerator.ChunkSize, accelerator.ChunkSize + 1, accelerator.ChunkSize * 2, accelerator.ChunkSize*3 + 7} {
 		key := fmt.Sprintf("/binary/%d", n)
 		data := make([]byte, n)
 		for i := range data {
 			data[i] = byte(i*37 + i/127)
 		}
 		check(t, a.Put(t.Context(), key, int64(n), bytes.NewReader(data)))
-		if got := run(t, cli, "cache", "get", addr, a.namespace, key); !bytes.Equal(got, data) {
+		if got := run(t, cli, "cache", "get", addr, a.Namespace, key); !bytes.Equal(got, data) {
 			t.Fatalf("CLI read mismatch for %d bytes", n)
 		}
 		check(t, os.WriteFile("fixture", data, 0600))
-		run(t, cli, "cache", "put", addr, a.namespace, key+"-cli", "fixture")
+		run(t, cli, "cache", "put", addr, a.Namespace, key+"-cli", "fixture")
 		size, err := a.Head(t.Context(), key+"-cli")
 		check(t, err)
 		if size != uint64(n) {
@@ -166,8 +168,8 @@ func TestIntegration(t *testing.T) {
 		t.Logf("Go ↔ Unity CLI: %d bytes", n)
 	}
 
-	if a.opened.Load() != 1 || a.reused.Load() < 18 {
-		t.Fatalf("expected one persistent socket, opened=%d reused=%d", a.opened.Load(), a.reused.Load())
+	if a.Opened.Load() != 1 || a.Reused.Load() < 18 {
+		t.Fatalf("expected one persistent socket, opened=%d reused=%d", a.Opened.Load(), a.Reused.Load())
 	}
 	t.Run("concurrency", func(t *testing.T) { exercisePool(t, adapter, port) })
 	t.Run("stream", func(t *testing.T) {
@@ -390,7 +392,7 @@ func exercisePool(t *testing.T, adapter, port string) {
 				t.Parallel()
 				for j := range 4 {
 					url := fmt.Sprintf("%s/test/%d/%d", endpoint, i, j)
-					data := bytes.Repeat([]byte{byte(i), byte(j), 0, 255}, (j+1)*chunkSize/4+1)
+					data := bytes.Repeat([]byte{byte(i), byte(j), 0, 255}, (j+1)*accelerator.ChunkSize/4+1)
 					for _, step := range []struct {
 						verb   string
 						status int

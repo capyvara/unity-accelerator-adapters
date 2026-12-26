@@ -1,4 +1,4 @@
-package main
+package accelerator
 
 import (
 	"context"
@@ -36,14 +36,14 @@ func echoPool(t *testing.T) *pool {
 		}
 	}()
 	p := newPool(ln.Addr().String(), 1, 2*time.Second)
-	t.Cleanup(p.close)
+	t.Cleanup(p.Close)
 	return p
 }
 
 func TestSequentialRequestsReuseOneSocket(t *testing.T) {
 	server := echoPool(t)
 	p := newPool(server.address, 8, time.Second)
-	defer p.close()
+	defer p.Close()
 	for i := range 16 {
 		if err := p.exchange(t.Context(), false, func(s *session) error {
 			if s.id != uint32(i+1) {
@@ -54,8 +54,8 @@ func TestSequentialRequestsReuseOneSocket(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if p.opened.Load() != 1 || p.reused.Load() != 15 {
-		t.Fatal("sequential requests opened extra connections")
+	if p.Opened.Load() != 1 || p.Reused.Load() != 15 {
+		t.Fatal("sequential requests Opened extra connections")
 	}
 }
 
@@ -117,7 +117,7 @@ func TestPoolCancellation(t *testing.T) {
 	if err := p.exchange(t.Context(), false, func(*session) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
-	if p.opened.Load() != 2 {
+	if p.Opened.Load() != 2 {
 		t.Error("recycled cancelled stream")
 	}
 }

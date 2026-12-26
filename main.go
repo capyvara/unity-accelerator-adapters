@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"syscall"
 	"time"
+
+	"unity-accelerator-webdav/internal/accelerator"
 )
 
 func allowedListener(ip string) bool {
@@ -34,10 +36,10 @@ func main() {
 		os.Exit(2)
 	}
 	addr := func(p int) string { return net.JoinHostPort(*listen, strconv.Itoa(p)) }
-	pool := newPool(net.JoinHostPort(*host, strconv.Itoa(*backend)), *workers, *timeout)
+	pool := accelerator.New(net.JoinHostPort(*host, strconv.Itoa(*backend)), *ns, *workers, *timeout)
 	server := http.Server{
 		Addr:              addr(*port),
-		Handler:           service(accelerator{pool, *ns}, *limit, os.Getenv("ACCELERATOR_WEBDAV_TOKEN")),
+		Handler:           service(pool, *limit, os.Getenv("ACCELERATOR_WEBDAV_TOKEN")),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       *timeout,
 		WriteTimeout:      *timeout + 5*time.Second,
@@ -47,7 +49,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	log.Printf("http://%s -> Accelerator %s (%s)", ln.Addr(), pool.address, *ns)
+	log.Printf("http://%s -> Accelerator %s (%s)", ln.Addr(), net.JoinHostPort(*host, strconv.Itoa(*backend)), *ns)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	done := make(chan error, 1)
@@ -63,6 +65,6 @@ func main() {
 		server.Close()
 		log.Fatal(err)
 	}
-	pool.close()
-	log.Printf("Accelerator connections opened=%d reused=%d", pool.opened.Load(), pool.reused.Load())
+	pool.Close()
+	log.Printf("Accelerator connections opened=%d reused=%d", pool.Opened.Load(), pool.Reused.Load())
 }

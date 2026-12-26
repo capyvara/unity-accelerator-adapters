@@ -1,4 +1,4 @@
-package main
+package accelerator
 
 import (
 	"bytes"
@@ -58,7 +58,7 @@ func TestMissCodes(t *testing.T) {
 		}
 		err := readObject(buf, 1, "ns", "key", nil)
 		missing := code == wire.GetResponse_NAMESPACE_NOT_FOUND || code == wire.GetResponse_KEY_NOT_FOUND
-		if err == nil || errors.Is(err, errMiss) != missing {
+		if err == nil || errors.Is(err, ErrMiss) != missing {
 			t.Errorf("code %v: %v", code, err)
 		}
 	}

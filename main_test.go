@@ -6,12 +6,15 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"unity-accelerator-webdav/internal/accelerator"
 )
 
 type testCache struct {
@@ -30,11 +33,11 @@ func (c *testCache) Head(_ context.Context, key string) (uint64, error) {
 		return 0, c.err
 	}
 	if key != c.key {
-		return 0, errMiss
+		return 0, accelerator.ErrMiss
 	}
 	return uint64(len(c.data)), nil
 }
-func (c *testCache) Get(ctx context.Context, key string, begin beginObject) error {
+func (c *testCache) Get(ctx context.Context, key string, begin accelerator.BeginObject) error {
 	size, err := c.Head(ctx, key)
 	if err != nil {
 		return err
@@ -94,7 +97,7 @@ func TestRejectOversize(t *testing.T) {
 
 type brokenStream struct{ testCache }
 
-func (brokenStream) Get(_ context.Context, _ string, begin beginObject) error {
+func (brokenStream) Get(_ context.Context, _ string, begin accelerator.BeginObject) error {
 	w, err := begin(10)
 	if err != nil {
 		return err
@@ -135,8 +138,8 @@ func TestLengthPolicy(t *testing.T) {
 func handler(c cache, limit int64) http.Handler { return objectHandler(c, limit, new(counters)) }
 
 func TestServiceAuthorization(t *testing.T) {
-	a := accelerator{newPool("127.0.0.1:0", 1, time.Second), "test"}
-	defer a.close()
+	a := accelerator.New("127.0.0.1:0", "test", 1, time.Second)
+	defer a.Close()
 	h := service(a, 0, "local-token")
 	for _, tc := range []struct {
 		path, token string
@@ -152,17 +155,20 @@ func TestServiceAuthorization(t *testing.T) {
 			t.Errorf("%s: %v", tc.path, w)
 		}
 	}
-	if a.opened.Load() != 0 {
+	if a.Opened.Load() != 0 {
 		t.Fatal("unexpected backend access")
 	}
 }
 
 func TestOverload(t *testing.T) {
-	a := accelerator{newPool("127.0.0.1:0", 1, time.Second), "test"}
-	defer a.close()
-	// Hold the only connection while four requests wait for a slot.
-	slot := <-a.slots
-	defer func() { a.slots <- slot }()
+	// A stalled handshake holds the only slot until cancellation.
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	a := accelerator.New(ln.Addr().String(), "test", 1, 5*time.Second)
+	defer a.Close()
 	h := service(a, 0, "")
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
@@ -210,8 +216,8 @@ func TestPilotListener(t *testing.T) {
 }
 
 func TestLatencyBuckets(t *testing.T) {
-	a := accelerator{newPool("127.0.0.1:0", 1, time.Second), "test"}
-	defer a.close()
+	a := accelerator.New("127.0.0.1:0", "test", 1, time.Second)
+	defer a.Close()
 	h := service(a, 0, "")
 	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("DELETE", "/object", nil))
 	w := httptest.NewRecorder()

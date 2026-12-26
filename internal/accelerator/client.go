@@ -1,4 +1,4 @@
-package main
+package accelerator
 
 import (
 	"context"
@@ -14,15 +14,17 @@ import (
 )
 
 const (
-	chunkSize = 60 << 10
+	ChunkSize = 60 << 10
 	maxFrame  = 1 << 20
 )
 
-var errMiss = errors.New("cache miss")
+var ErrSuperseded = errors.New("write superseded")
+var ErrDenied = errors.New("write denied")
+var ErrMiss = errors.New("cache miss")
 
-type accelerator struct {
+type Client struct {
 	*pool
-	namespace string
+	Namespace string
 }
 
 func send(w io.Writer, id uint32, msg proto.Message, more bool) error {
@@ -71,23 +73,23 @@ func receive(r io.Reader, id uint32, msg proto.Message) (bool, error) {
 	return seg.Continues, seg.Payload.UnmarshalTo(msg)
 }
 
-var errUpload = errors.New("incomplete upload")
+var ErrUpload = errors.New("incomplete upload")
 
-func (a accelerator) Put(ctx context.Context, key string, size int64, src io.Reader) error {
+func (a Client) Put(ctx context.Context, key string, size int64, src io.Reader) error {
 	if size < 0 {
-		return errUpload
+		return ErrUpload
 	}
 	return a.exchange(ctx, false, func(s *session) error {
-		buf := make([]byte, min(size, chunkSize))
+		buf := make([]byte, min(size, ChunkSize))
 		for offset := int64(0); ; {
 			part := buf[:min(int64(len(buf)), size-offset)]
 			if _, err := io.ReadFull(src, part); err != nil {
-				return fmt.Errorf("%w: %v", errUpload, err)
+				return fmt.Errorf("%w: %v", ErrUpload, err)
 			}
 			crc := crc32.ChecksumIEEE(part)
 			var msg proto.Message
 			if offset == 0 {
-				msg = &wire.PutRequest{Namespace: a.namespace, Key: key, Size: uint64(size), Value: part, Checksum: crc}
+				msg = &wire.PutRequest{Namespace: a.Namespace, Key: key, Size: uint64(size), Value: part, Checksum: crc}
 			} else {
 				msg = &wire.Chunk{Offset: uint64(offset), Value: part, Checksum: crc}
 			}
@@ -104,6 +106,14 @@ func (a accelerator) Put(ctx context.Context, key string, size int64, src io.Rea
 		if err != nil {
 			return err
 		}
+		if !more {
+			switch ack.Code {
+			case wire.PutResponse_SUPERSEDED:
+				return ErrSuperseded
+			case wire.PutResponse_DENIED:
+				return ErrDenied
+			}
+		}
 		if more || ack.Code != wire.PutResponse_OK {
 			return fmt.Errorf("invalid PUT acknowledgement: %s, continues=%t", ack.Code, more)
 		}
@@ -116,15 +126,15 @@ func checkResult(code wire.GetResponse_Result, more bool) error {
 		return nil
 	}
 	if !more && (code == wire.GetResponse_KEY_NOT_FOUND || code == wire.GetResponse_NAMESPACE_NOT_FOUND) {
-		return errMiss
+		return ErrMiss
 	}
 	return fmt.Errorf("Accelerator read failed: %s", code)
 }
 
-func (a accelerator) Head(ctx context.Context, key string) (uint64, error) {
+func (a Client) Head(ctx context.Context, key string) (uint64, error) {
 	var res wire.HeadResponse
 	err := a.exchange(ctx, true, func(s *session) error {
-		if err := send(s, s.id, &wire.HeadRequest{Namespace: a.namespace, Key: key}, false); err != nil {
+		if err := send(s, s.id, &wire.HeadRequest{Namespace: a.Namespace, Key: key}, false); err != nil {
 			return err
 		}
 		more, err := receive(s, s.id, &res)
@@ -134,7 +144,7 @@ func (a accelerator) Head(ctx context.Context, key string) (uint64, error) {
 		if err := checkResult(res.Code, more); err != nil {
 			return err
 		}
-		if more || res.Key != key || res.Namespace != a.namespace {
+		if more || res.Key != key || res.Namespace != a.Namespace {
 			return errors.New("invalid HEAD metadata")
 		}
 		return nil
@@ -144,21 +154,21 @@ func (a accelerator) Head(ctx context.Context, key string) (uint64, error) {
 
 // begin publishes the total length only after the first chunk has passed
 // validation. A late failure must interrupt the HTTP stream, never replay it.
-type beginObject func(size uint64) (io.Writer, error)
+type BeginObject func(size uint64) (io.Writer, error)
 
-func (a accelerator) Get(ctx context.Context, key string, begin beginObject) error {
+func (a Client) Get(ctx context.Context, key string, begin BeginObject) error {
 	return a.exchange(ctx, true, func(s *session) error {
-		if err := send(s, s.id, &wire.GetRequest{Namespace: a.namespace, Key: key}, false); err != nil {
+		if err := send(s, s.id, &wire.GetRequest{Namespace: a.Namespace, Key: key}, false); err != nil {
 			return err
 		}
-		return readObject(s, s.id, a.namespace, key, func(size uint64) (io.Writer, error) {
+		return readObject(s, s.id, a.Namespace, key, func(size uint64) (io.Writer, error) {
 			s.published = true
 			return begin(size)
 		})
 	})
 }
 
-func readObject(r io.Reader, id uint32, namespace, key string, begin beginObject) error {
+func readObject(r io.Reader, id uint32, namespace, key string, begin BeginObject) error {
 	var res wire.GetResponse
 	more, err := receive(r, id, &res)
 	if err != nil {

@@ -9,10 +9,12 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+
+	"unity-accelerator-webdav/internal/accelerator"
 )
 
 type cache interface {
-	Get(context.Context, string, beginObject) error
+	Get(context.Context, string, accelerator.BeginObject) error
 	Head(context.Context, string) (uint64, error)
 	Put(context.Context, string, int64, io.Reader) error
 }
@@ -81,12 +83,12 @@ func objectHandler(store cache, limit int64, counts *counters) http.Handler {
 			counts.errors.Add(1)
 			log.Printf("aborting partial GET: %v", err)
 			panic(http.ErrAbortHandler)
-		case errors.Is(err, errMiss):
+		case errors.Is(err, accelerator.ErrMiss):
 			counts.misses.Add(1)
 			w.WriteHeader(http.StatusNotFound)
 		case errors.Is(err, errLarge):
 			http.Error(w, err.Error(), http.StatusRequestEntityTooLarge)
-		case errors.Is(err, errUpload):
+		case errors.Is(err, accelerator.ErrUpload):
 			http.Error(w, "invalid upload", http.StatusBadRequest)
 		case errors.Is(err, context.DeadlineExceeded), errors.Is(err, os.ErrDeadlineExceeded):
 			counts.errors.Add(1)

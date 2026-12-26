@@ -1,4 +1,4 @@
-package main
+package accelerator
 
 import (
 	"context"
@@ -19,7 +19,7 @@ type pool struct {
 	timeout        time.Duration
 	slots          chan struct{}
 	idle           chan *session
-	opened, reused atomic.Uint64
+	Opened, Reused atomic.Uint64
 }
 
 type session struct {
@@ -38,7 +38,7 @@ func newPool(address string, n int, timeout time.Duration) *pool {
 }
 
 // Close after HTTP shutdown, once no new work can enter the pool.
-func (p *pool) close() {
+func (p *pool) Close() {
 	for range cap(p.slots) {
 		<-p.slots
 	}
@@ -53,7 +53,7 @@ func (p *pool) connect(ctx context.Context) (*session, error) {
 	if err != nil {
 		return nil, err
 	}
-	p.opened.Add(1)
+	p.Opened.Add(1)
 	return &session{Conn: c}, nil
 }
 
@@ -105,7 +105,7 @@ borrow:
 	for {
 		reused := s != nil
 		if reused {
-			p.reused.Add(1)
+			p.Reused.Add(1)
 		} else {
 			var err error
 			s, err = p.connect(ctx)
@@ -127,7 +127,7 @@ borrow:
 		}
 		// Never return a cancelled or partially consumed stream to another caller.
 		stopped := stop()
-		if stopped && (err == nil || errors.Is(err, errMiss)) {
+		if stopped && (err == nil || errors.Is(err, ErrMiss)) {
 			s.idleSince = time.Now()
 			p.idle <- s
 			s = nil
@@ -151,3 +151,9 @@ func isDisconnect(err error) bool {
 	var op *net.OpError
 	return errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.As(err, &op)
 }
+
+func New(address, namespace string, workers int, timeout time.Duration) Client {
+	return Client{newPool(address, workers, timeout), namespace}
+}
+
+func (a Client) Capacity() int { return cap(a.slots) }
