@@ -136,6 +136,8 @@ func localServer(t *testing.T) (dir, cli, adapter, addr, port string) {
 
 func TestIntegration(t *testing.T) {
 	dir, cli, adapter, addr, port := localServer(t)
+	t.Run("lfs", func(t *testing.T) { exerciseFilter(t, filepath.Join(filepath.Dir(adapter), "filter-test"), addr) })
+	t.Run("concurrent-fills", func(t *testing.T) { exerciseWriters(t, addr) })
 	a := accelerator.New(addr, "sccache-prototype", 1, 20*time.Second)
 	t.Cleanup(a.Close)
 	if err := a.Get(t.Context(), "/missing", nil); !errors.Is(err, accelerator.ErrMiss) {

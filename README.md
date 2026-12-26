@@ -1,5 +1,7 @@
 # Unity Accelerator WebDAV adapter for sccache
 
+For checkout caching, see the [Git LFS filter](LFS.md).
+
 Use an agent-local Go process to store sccache compiler objects in Unity
 Accelerator. The adapter defaults to IPv4 loopback. It talks directly to
 Accelerator over TCP using Protobuf. The tested versions are sccache 0.21.0
