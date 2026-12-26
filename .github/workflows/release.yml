@@ -1,6 +1,9 @@
 name: Release
 
 on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/release.yml, .mise/tasks/package]
   workflow_dispatch:
     inputs:
       version:
@@ -12,12 +15,31 @@ permissions:
   contents: read
 
 concurrency:
-  group: release
+  group: release-${{ github.event_name }}
   cancel-in-progress: false
 
 jobs:
+  test-package:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        with:
+          version: 2026.11.13
+          install_args: go
+      - run: mise run package 0.0.0
+      - working-directory: .local/dist
+        run: |
+          sha256sum -c checksums.txt
+          tar -xzf unity-accelerator-adapters-0.0.0-linux-amd64.tar.gz
+          ./git-lfs-accelerator -help
+          ./unity-accelerator-webdav -help
+
   publish:
-    if: github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -28,7 +50,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-          fetch-tags: true
+          fetch-depth: 0
       - name: Require a new stable version
         run: |
           [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
