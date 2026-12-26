@@ -1,4 +1,4 @@
-module unity-accelerator-webdav
+module github.com/capyvara/unity-accelerator-adapters
 
 go 1.26.0
 

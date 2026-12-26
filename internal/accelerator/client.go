@@ -8,9 +8,9 @@ import (
 	"hash/crc32"
 	"io"
 
+	"github.com/capyvara/unity-accelerator-adapters/internal/wire"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/anypb"
-	"unity-accelerator-webdav/internal/wire"
 )
 
 const (

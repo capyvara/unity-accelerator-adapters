@@ -209,7 +209,7 @@ const file_internal_wire_rpc_proto_rawDesc = "" +
 	"\bchecksum\x18\x03 \x01(\rR\bchecksum\"5\n" +
 	"\x05Error\x12\x12\n" +
 	"\x04code\x18\x01 \x01(\rR\x04code\x12\x18\n" +
-	"\adetails\x18\x02 \x01(\tR\adetailsB(Z&unity-accelerator-webdav/internal/wireb\x06proto3"
+	"\adetails\x18\x02 \x01(\tR\adetailsB>Z<github.com/capyvara/unity-accelerator-adapters/internal/wireb\x06proto3"
 
 var (
 	file_internal_wire_rpc_proto_rawDescOnce sync.Once

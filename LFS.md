@@ -6,10 +6,12 @@ Git credential helper and Batch API stay in charge of authentication. The filter
 rewrites downloads from `https://github-cloud.githubusercontent.com/` within that
 child process only. No shared listener or custom transfer endpoint is required.
 
-## Build and qualify
+## Build and test
 
-Use the [toolchain and local server setup](README.md#set-up-on-macos) and install
-Git LFS. Run from this directory.
+[Install the adapter](README.md#install) or [build it](README.md#build). Install
+Git LFS separately. For local testing, follow the
+[macOS setup guide](README.md#set-up-on-macos). Tested with Git LFS 3.8.0
+and Accelerator 1.6.19+g101b198b.
 
 ```sh
 mise run verify
@@ -27,16 +29,18 @@ downloads. The normal WebDAV checks run against the same disposable server.
 
 ## Invocation
 
-Install the platform binary alongside stock Git LFS. Configure
-`filter.lfs.process` in a disposable checkout to call a launcher that runs
-the following command only when enabled. Supply the expected origin and
-repository ID independently of the checkout.
+Make `git-lfs-accelerator` and stock Git LFS available on the build host.
+In a disposable checkout, configure `filter.lfs.process` to call a launcher
+that runs the following command when caching is enabled. Set `binary` to the
+installed path. Supply the expected HTTPS origin (including `.git`) and
+numeric GitHub repository ID independently of the checkout.
 
 ```sh
 exec "$binary" -work "$absolute_worktree" -origin "$https_git_origin" \
   -repo-id "$numeric_id" -namespace "$namespace" -accelerator "$host:10080"
 ```
 
+For a local trial with `mise run accelerator`, use `-accelerator 127.0.0.1:21080`.
 Keep a direct stock mode independent of this binary. Unset tracing, suppress
 raw filter stderr and protect local error logs in the launcher too. The binary
 uses a private transient LFS storage directory with the original object directory

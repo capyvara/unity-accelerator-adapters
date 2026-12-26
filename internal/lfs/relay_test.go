@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"unity-accelerator-webdav/internal/accelerator"
+	"github.com/capyvara/unity-accelerator-adapters/internal/accelerator"
 )
 
 type memory struct {

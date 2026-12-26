@@ -1,20 +1,108 @@
-# Unity Accelerator WebDAV adapter for sccache
+# Unity Accelerator Adapters
 
-For checkout caching, see the [Git LFS filter](LFS.md).
+Use Unity Accelerator to share compiler outputs and Git LFS downloads across
+trusted machines. Each adapter runs independently and connects directly to
+Accelerator over TCP using the same [Go client](internal/accelerator).
 
-Use an agent-local Go process to store sccache compiler objects in Unity
-Accelerator. The adapter defaults to IPv4 loopback. It talks directly to
-Accelerator over TCP using Protobuf. The tested versions are sccache 0.21.0
-and Accelerator 1.6.19+g101b198b.
+| Adapter | Command | What it caches |
+| --- | --- | --- |
+| [WebDAV for sccache](WEBDAV.md) | `unity-accelerator-webdav` | Compiler objects served over HTTP with GET, HEAD and PUT |
+| [Git LFS checkout filter](LFS.md) | `git-lfs-accelerator` | Eligible signed GitHub downloads during Git LFS checkout |
 
-## Set up on macOS
+Use separate Accelerator namespaces for compiler objects and LFS content.
+The native connection uses plaintext without authentication. Restrict access
+to trusted machines. Namespaces separate keys but do not enforce permissions.
 
-Install mise and the Xcode command line tools, including clang++ and Python 3.
-Unity's macOS executable requires Rosetta on Apple Silicon.
+## Install
+
+Choose one method. Each installs both commands. Linux amd64, Linux arm64 and
+macOS Apple Silicon are supported. Install sccache or Git LFS separately
+for the adapter you want to use.
+
+### mise
+
+Use the [Packslip backend](https://mise.jdx.dev/dev-tools/backends/packslip.html)
+to pin a release in your project.
+
+```sh
+mise use 'packslip:github.com/capyvara/unity-accelerator-adapters@0.1.0'
+mise exec -- unity-accelerator-webdav -help
+mise exec -- git-lfs-accelerator -help
+```
+
+To require the exact signing workflow, use this entry in `mise.toml` and run
+`mise install`.
+
+```toml
+[tools."packslip:github.com/capyvara/unity-accelerator-adapters"]
+version = "0.1.0"
+workflow = "release.yml@refs/heads/main"
+```
+
+### Standalone Packslip
+
+With the [Packslip CLI](https://github.com/jdx/packslip) installed, run
+the following to verify and install the release for your user account.
+
+```sh
+packslip install github.com/capyvara/unity-accelerator-adapters --user --version 0.1.0
+```
+
+### Manual download
+
+From [GitHub Releases](https://github.com/capyvara/unity-accelerator-adapters/releases),
+download the archive for your platform and `checksums.txt`. For example,
+on Linux amd64, run these commands in the download directory.
+
+```sh
+archive=unity-accelerator-adapters-0.1.0-linux-amd64.tar.gz
+grep -F "  $archive" checksums.txt | sha256sum -c -
+tar -xzf "$archive" git-lfs-accelerator unity-accelerator-webdav
+install -d "$HOME/.local/bin"
+install -m 0755 git-lfs-accelerator unity-accelerator-webdav "$HOME/.local/bin/"
+```
+
+On macOS, use the `darwin-arm64` archive and `shasum -a 256 -c -`. Add
+`$HOME/.local/bin` to your PATH. To verify the publisher as well as the file
+digest, download `packslip.sigstore.json` from the same release and run
+the following with `archive` set to the downloaded filename.
+
+```sh
+packslip verify packslip.sigstore.json --artifact "$archive" \
+  --identity https://github.com/capyvara/unity-accelerator-adapters/.github/workflows/release.yml@refs/heads/main \
+  --issuer https://token.actions.githubusercontent.com
+```
+
+## Build
+
+With Go 1.26 installed, run these commands from the repository root.
+
+```sh
+go build -o .local/ ./cmd/...
+.local/unity-accelerator-webdav -help
+.local/git-lfs-accelerator -help
+```
+
+Or use [mise](https://mise.jdx.dev/) to install the pinned tools and build
+both commands. The generated Protocol Buffers bindings are included.
 
 ```sh
 mise trust
 mise install
+mise run build
+```
+
+For Linux amd64 and arm64, run `mise run build-linux`. For Apple Silicon,
+run `mise run build-macos`. These tasks append the OS and architecture to
+each binary name in `.local/`.
+
+## Set up on macOS
+
+For the integration suite, install Git LFS and the Xcode command line tools,
+including clang++ and Python 3. Unity's macOS executable requires Rosetta on
+Apple Silicon. Run these checks after installing the mise tools.
+
+```sh
 mise run setup-macos
 mise run verify
 mise run integration
@@ -27,147 +115,33 @@ digests and verifies Unity's signature. It installs no system service.
 To supply your own copy instead, set `ACCELERATOR_BIN` to the absolute
 executable path and skip setup.
 
-[Integration tests](integration_test.go) start a disposable local server.
-They compare transfers against Unity's CLI around the 60 KiB chunk boundary,
-check concurrent requests and a 65 MiB stream, and compile a C++ file twice.
-The second daemon must restore the original object without recompiling.
-A separate outage test drops the Accelerator connection and verifies that
-a subsequent compile request hits the disk cache.
+The [integration suite](integration_test.go) starts a disposable Accelerator
+and checks transfers against Unity's CLI around the 60 KiB chunk boundary.
+It exercises concurrent HTTP requests and a 65 MiB stream, restores a C++
+object through sccache without recompiling and verifies disk fallback during
+an outage. The [Git LFS tests](lfs_integration_test.go) use a local HTTP
+fixture and synthetic credentials. No cloud account is required.
+
 Run in a normal terminal if sandbox restrictions break Unity's macOS metrics
-collector. No AWS credentials are needed.
-
-## Use the adapter
-
-For a local trial, start `mise run accelerator` and `mise run serve` in
-separate terminals. Check the round trip in a third terminal.
-
-```sh
-curl -fsS -T README.md http://127.0.0.1:19090/demo/readme
-curl -fsS http://127.0.0.1:19090/demo/readme | cmp README.md -
-curl -fsS http://127.0.0.1:19090/-/stats
-```
-
-Set these variables before starting a fresh sccache daemon. Keep the same
-prefix across agents intended to share objects. Use different prefixes for
-incompatible build scopes.
-
-```sh
-export SCCACHE_MULTILEVEL_CHAIN=disk,webdav
-export SCCACHE_WEBDAV_ENDPOINT=http://127.0.0.1:19090
-export SCCACHE_WEBDAV_DISABLE_CREATE_DIR=true
-export SCCACHE_WEBDAV_KEY_PREFIX=demo/
-export SCCACHE_MULTILEVEL_WRITE_ERROR_POLICY=l0
-export SCCACHE_SKIP_CACHE_CHECK=true
-```
-
-With these disk-first settings, sccache can start when the remote cache is
-down. Check remote write failures in `sccache --show-stats --stats-format=json`
-because local compilation can still succeed during an outage.
-
-For an existing server, run `mise run build` and start `.local/adapter`
-with `-accelerator-host`, `-accelerator-port` and a dedicated `-namespace`.
-See `.local/adapter -help` for defaults. The daemon accepts GET, HEAD and
-PUT with a known Content-Length. The full escaped path is the key.
-[Disable directory creation](https://github.com/mozilla/sccache/blob/v0.21.0/docs/Webdav.md)
-so sccache skips PROPFIND and MKCOL.
-
-Stop the adapter first with Ctrl-C or SIGTERM. It allows 15 seconds to
-drain requests. Ctrl-C stops the trial Accelerator and discards its cache.
-After all tasks stop, remove only the trial files you no longer need under
-`.local/`. This directory may also hold build outputs.
-
-For a shared test host, bind `-listen-ip` to its private IPv4 address
-and restrict inbound TCP 19090 to the test agents. Wildcards and public
-addresses are rejected. The HTTP listener is plaintext. Keep the backend
-on loopback. Use a separate namespace for every unrelated experiment.
-
-## Operating limits
-
-- **Trust boundary.** Only share compiler objects among trusted builders.
-  For authenticated local access, supply the same secret through
-  `ACCELERATOR_WEBDAV_TOKEN` on the adapter and `SCCACHE_WEBDAV_TOKEN`
-  on the client. Without it, any local process can read or write the cache.
-  The token also protects `/-/stats`. The TCP hop to Accelerator is plaintext
-  and unauthenticated. Use a private trusted network or a protected tunnel.
-- **Concurrency.** `-concurrency` sets the pool size. Each socket serves one
-  operation at a time. At most four times the pool size can be active or
-  waiting. Excess requests get 503. Each operation has a deadline. A stale
-  connection can trigger one fresh read before response headers go out.
-  Writes are never replayed automatically.
-- **Memory.** PUT and GET stream in chunks. HEAD uses a metadata request.
-  Set `-max-object-bytes` to cap transfers. Zero disables the cap. Each
-  Protobuf frame is limited to 1 MiB. The adapter validates chunk offsets
-  and CRC32, then checks the write acknowledgement before returning 201.
-- **Monitoring.** GET `/-/stats` returns cumulative operation and byte counts,
-  connections opened and reused, errors, rejections and current requests.
-  These include startup probes. `LatencyBuckets` counts admitted requests
-  in disjoint intervals up to each inclusive `LatencyUpperMS` bound, with
-  one final overflow bucket. Subtract snapshots for a test interval.
-  Use sccache's multi-level stats for compiler
-  hit rates. Missing keys return 404, backend failures 502 and expired
-  operations 504. A late stream failure closes the response early.
-- **Rollout.** Check shared capacity and eviction pressure, interrupted builds,
-  and remote latency on a restricted pilot before replacing an existing
-  backend. Revert by restoring the previous sccache settings and starting
-  a fresh daemon.
+collector. For a manual trial, `mise run accelerator` starts the local server
+on `127.0.0.1:21080`. Ctrl-C stops it and discards its cache.
 
 ## Development
 
 Run `mise run generate` after changing the minimal [cache](internal/wire/cache.proto)
-or [RPC](internal/wire/rpc.proto) schemas. The Go bindings are included.
-`mise run verify` checks formatting, runs go vet and race-tests the Go packages.
+or [RPC](internal/wire/rpc.proto) schemas.
+`mise run verify` checks formatting, runs `go vet` and tests the Go packages
+with the race detector enabled.
 
-## Replay a Unity IL2CPP workload
+## Releases
 
-Build a macOS Apple Silicon player with the IL2CPP scripting backend in
-your Unity project. Use the Unity Hub editor version listed in
-`ProjectSettings/ProjectVersion.txt`. The replay expects generated C++ files
-under `Library/Bee/artifacts/MacStandalonePlayerBuildProgram/il2cppOutput/cpp`.
-On a fresh checkout, allow time for code generation and any Burst compilation
-passes. Only the generated C++ files and matching editor headers are used.
+Run `mise run package 0.1.0` with Python 3 to build local archives and
+`.local/dist/checksums.txt`. To publish a new version, run the
+[Release workflow](.github/workflows/release.yml) from `main` with an unused
+stable version such as `0.1.1`. The workflow runs the tests, builds all
+three archives, signs the Packslip manifest using GitHub Actions OIDC and
+verifies it against the archives before creating the tag and GitHub Release.
 
-From the adapter repository, point `UNITY_PROJECT` at the folder containing
-`Assets` and `ProjectSettings`.
+## License
 
-```sh
-export UNITY_PROJECT=/absolute/path/to/UnityProject
-WORKLOAD_SAMPLE=128 WORKLOAD_JOBS=8 mise run workload
-```
-
-The [workload task](workload_test.go) samples generated files by size and
-compiles them with Apple clang++ for macOS arm64 using the matching Unity
-headers. It uses a fixed set of IL2CPP flags, `-O3` and debug symbols.
-The replay reads headers directly and does not need Bee's precompiled headers.
-Set `WORKLOAD_SAMPLE` to a positive file count and `WORKLOAD_JOBS` to 1–32
-parallel compilers. The defaults are 128 files and eight workers.
-
-The task reads the project and writes objects to a temporary directory.
-It starts a local Accelerator and two isolated sccache daemons. The cold
-pass compiles the sample and waits for uploads. The second pass must
-restore byte-identical objects from WebDAV with an empty disk cache and
-zero compilations. The timings exclude Unity import, linking and packaging.
-
-## Shared Accelerator host
-
-Build with `mise run build-linux` and install `.local/adapter-linux-amd64` as
-`/opt/unity-accelerator-webdav/unity-accelerator-webdav` (root, 0755).
-Copy the [environment file](deploy/unity-accelerator-webdav.cfg.example) to
-`/var/lib/unity-accelerator-webdav/unity-accelerator-webdav.cfg` (root, 0600)
-and set `LISTEN_IP` to the host's private IPv4 address. Install the
-[systemd unit](deploy/unity-accelerator-webdav.service) in `/etc/systemd/system`,
-run `systemctl daemon-reload` and `systemctl enable --now unity-accelerator-webdav`.
-After editing the configuration, run `systemctl restart unity-accelerator-webdav`.
-View logs with `journalctl -u unity-accelerator-webdav`. Reinstall on replacement hosts.
-
-The example uses loopback port 10080 for Accelerator and the namespace
-`sccache`. Choose a dedicated namespace for each group of trusted builders.
-Restrict TCP 19090 to those builders. Check `/-/stats` from a client and
-verify the configured namespace. Monitor free space because compiler
-objects share storage with Unity assets.
-
-To retire the adapter, switch clients back to their previous cache settings
-and let active builds finish. Run `systemctl disable --now unity-accelerator-webdav`
-and remove the firewall rule for the listener. If you need to remove cached
-objects, confirm the namespace before using Accelerator's
-`cache delete-namespace` command. It permanently deletes every entry in
-that namespace. Agent disk caches are separate.
+[MIT](LICENSE). Unity Accelerator, Git LFS and sccache are distributed separately.

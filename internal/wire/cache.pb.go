@@ -128,7 +128,7 @@ func (PutResponse_Result) EnumDescriptor() ([]byte, []int) {
 	return file_internal_wire_cache_proto_rawDescGZIP(), []int{3, 0}
 }
 
-// Only the fields needed by this adapter. Package and message names are
+// Only the fields needed by the adapters. Package and message names are
 // part of the protocol because each message is wrapped in protobuf.Any.
 type GetRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -552,7 +552,7 @@ const file_internal_wire_cache_proto_rawDesc = "" +
 	"\x04code\x18\x01 \x01(\x0e2\x1f.CacheServer.GetResponse.ResultR\x04code\x12\x1c\n" +
 	"\tnamespace\x18\x02 \x01(\tR\tnamespace\x12\x10\n" +
 	"\x03key\x18\x03 \x01(\tR\x03key\x12\x12\n" +
-	"\x04size\x18\x04 \x01(\x04R\x04sizeB(Z&unity-accelerator-webdav/internal/wireb\x06proto3"
+	"\x04size\x18\x04 \x01(\x04R\x04sizeB>Z<github.com/capyvara/unity-accelerator-adapters/internal/wireb\x06proto3"
 
 var (
 	file_internal_wire_cache_proto_rawDescOnce sync.Once

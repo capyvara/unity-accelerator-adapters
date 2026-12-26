@@ -1,4 +1,4 @@
-package main
+package webdav
 
 import (
 	"crypto/subtle"
@@ -7,7 +7,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"unity-accelerator-webdav/internal/accelerator"
+	"github.com/capyvara/unity-accelerator-adapters/internal/accelerator"
 )
 
 // Counters contain no object names, URLs, headers, or credentials.
@@ -19,7 +19,8 @@ type counters struct {
 	hits, misses, puts, errors, rejected, readBytes, writtenBytes atomic.Uint64
 }
 
-type stats struct {
+// Stats is the snapshot returned by GET /-/stats.
+type Stats struct {
 	Namespace                            string
 	LatencyUpperMS                       [len(latencyBounds)]int64
 	LatencyBuckets                       [len(latencyBounds) + 1]uint64
@@ -29,7 +30,8 @@ type stats struct {
 	InFlight                             int
 }
 
-func service(a accelerator.Client, limit int64, token string) http.Handler {
+// NewHandler serves compiler cache objects and statistics using the given client.
+func NewHandler(a accelerator.Client, limit int64, token string) http.Handler {
 	var c counters
 	objects := objectHandler(a, limit, &c)
 	// Bound waiting callers as well as active transfers. A slow backend
@@ -53,7 +55,7 @@ func service(a accelerator.Client, limit int64, token string) http.Handler {
 			for i := range latency {
 				latency[i] = c.latency[i].Load()
 			}
-			json.NewEncoder(w).Encode(stats{
+			json.NewEncoder(w).Encode(Stats{
 				Namespace:      a.Namespace,
 				LatencyUpperMS: latencyBounds, LatencyBuckets: latency,
 				Connections: a.Opened.Load(), Reuses: a.Reused.Load(),

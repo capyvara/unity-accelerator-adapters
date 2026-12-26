@@ -1,6 +1,6 @@
 //go:build integration
 
-package main
+package adapters_test
 
 import (
 	"bytes"
@@ -21,7 +21,8 @@ import (
 	"testing"
 	"time"
 
-	"unity-accelerator-webdav/internal/accelerator"
+	"github.com/capyvara/unity-accelerator-adapters/internal/accelerator"
+	"github.com/capyvara/unity-accelerator-adapters/internal/webdav"
 )
 
 func check(t *testing.T, err error) {
@@ -98,7 +99,7 @@ func localServer(t *testing.T) (dir, cli, adapter, addr, port string) {
 	if _, err := os.Stat(cli); err != nil || !filepath.IsAbs(cli) {
 		t.Fatal("run mise run setup-macos or set ACCELERATOR_BIN to an absolute file path")
 	}
-	adapter = filepath.Join(root, ".local/adapter")
+	adapter = filepath.Join(root, ".local/unity-accelerator-webdav")
 	cfg, err := os.ReadFile("accelerator.local.json")
 	check(t, err)
 	dir, err = os.MkdirTemp(filepath.Join(root, ".local"), "it-")
@@ -366,7 +367,7 @@ func startPhase(t *testing.T, dir, phase, adapter, port string) string {
 	return endpoint
 }
 
-func adapterStats(t *testing.T, endpoint string) stats {
+func adapterStats(t *testing.T, endpoint string) webdav.Stats {
 	t.Helper()
 	req, err := http.NewRequestWithContext(t.Context(), "GET", endpoint+"/-/stats", nil)
 	check(t, err)
@@ -375,7 +376,7 @@ func adapterStats(t *testing.T, endpoint string) stats {
 	res, err := client.Do(req)
 	check(t, err)
 	defer res.Body.Close()
-	var snapshot stats
+	var snapshot webdav.Stats
 	check(t, json.NewDecoder(res.Body).Decode(&snapshot))
 	if snapshot.Errors != 0 || snapshot.Rejected != 0 {
 		t.Fatalf("adapter failures: %+v", snapshot)

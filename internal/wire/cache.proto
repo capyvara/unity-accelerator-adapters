@@ -1,8 +1,8 @@
 syntax = "proto3";
 package CacheServer;
-option go_package = "unity-accelerator-webdav/internal/wire";
+option go_package = "github.com/capyvara/unity-accelerator-adapters/internal/wire";
 
-// Only the fields needed by this adapter. Package and message names are
+// Only the fields needed by the adapters. Package and message names are
 // part of the protocol because each message is wrapped in protobuf.Any.
 message GetRequest {
   string namespace = 1;

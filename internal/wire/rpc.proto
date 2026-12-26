@@ -1,6 +1,6 @@
 syntax = "proto3";
 package Rpc;
-option go_package = "unity-accelerator-webdav/internal/wire";
+option go_package = "github.com/capyvara/unity-accelerator-adapters/internal/wire";
 import "google/protobuf/any.proto";
 
 message Segment {

@@ -16,7 +16,7 @@ import (
 	"sync"
 	"time"
 
-	"unity-accelerator-webdav/internal/accelerator"
+	"github.com/capyvara/unity-accelerator-adapters/internal/accelerator"
 )
 
 const ObjectHost = "github-cloud.githubusercontent.com"

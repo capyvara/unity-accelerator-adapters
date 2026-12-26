@@ -1,6 +1,6 @@
 //go:build integration
 
-package main
+package adapters_test
 
 import (
 	"bytes"
@@ -19,7 +19,7 @@ import (
 	"testing"
 	"time"
 
-	"unity-accelerator-webdav/internal/accelerator"
+	"github.com/capyvara/unity-accelerator-adapters/internal/accelerator"
 )
 
 func exerciseFilter(t *testing.T, binary, addr string) {

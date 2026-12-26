@@ -13,7 +13,8 @@ import (
 	"syscall"
 	"time"
 
-	"unity-accelerator-webdav/internal/accelerator"
+	"github.com/capyvara/unity-accelerator-adapters/internal/accelerator"
+	"github.com/capyvara/unity-accelerator-adapters/internal/webdav"
 )
 
 func allowedListener(ip string) bool {
@@ -39,7 +40,7 @@ func main() {
 	pool := accelerator.New(net.JoinHostPort(*host, strconv.Itoa(*backend)), *ns, *workers, *timeout)
 	server := http.Server{
 		Addr:              addr(*port),
-		Handler:           service(pool, *limit, os.Getenv("ACCELERATOR_WEBDAV_TOKEN")),
+		Handler:           webdav.NewHandler(pool, *limit, os.Getenv("ACCELERATOR_WEBDAV_TOKEN")),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       *timeout,
 		WriteTimeout:      *timeout + 5*time.Second,

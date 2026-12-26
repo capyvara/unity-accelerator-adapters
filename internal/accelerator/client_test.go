@@ -8,7 +8,7 @@ import (
 	"io"
 	"testing"
 
-	"unity-accelerator-webdav/internal/wire"
+	"github.com/capyvara/unity-accelerator-adapters/internal/wire"
 )
 
 func TestReadObject(t *testing.T) {

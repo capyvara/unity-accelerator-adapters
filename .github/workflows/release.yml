@@ -1,0 +1,71 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Stable version without the v prefix (e.g. 0.1.0)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+          fetch-tags: true
+      - name: Require a new stable version
+        run: |
+          [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
+          if git show-ref --verify --quiet "refs/tags/v$VERSION"; then
+            echo "Tag v$VERSION already exists" >&2
+            exit 1
+          fi
+      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
+        with:
+          version: 2026.11.13
+          install_args: go packslip
+          cache: false
+      - run: mise run verify
+      - run: mise run package "$VERSION"
+      - name: Sign and verify both commands on every platform
+        working-directory: .local/dist
+        run: |
+          repo="https://github.com/$GITHUB_REPOSITORY"
+          packslip create --project "github.com/$GITHUB_REPOSITORY" --version "$VERSION" \
+            --source-repo "$repo" --commit "$GITHUB_SHA" --tag "v$VERSION" \
+            --url-base "$repo/releases/download/v$VERSION" \
+            --bin unity-accelerator-webdav --bin git-lfs-accelerator \
+            unity-accelerator-adapters-*.tar.gz
+          args=()
+          for archive in unity-accelerator-adapters-*.tar.gz; do
+            args+=(--artifact "$archive")
+          done
+          packslip verify packslip.sigstore.json "${args[@]}" \
+            --identity "$repo/.github/workflows/release.yml@refs/heads/main" \
+            --issuer https://token.actions.githubusercontent.com
+          sha256sum -c checksums.txt
+      - name: Publish release
+        working-directory: .local/dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "Unity Accelerator Adapters v$VERSION" --generate-notes \
+            --notes "Each archive includes both the WebDAV adapter for sccache and the Git LFS checkout filter. See the [installation instructions](https://github.com/$GITHUB_REPOSITORY/blob/v$VERSION/README.md#install) for mise, Packslip and manual downloads." \
+            unity-accelerator-adapters-*.tar.gz checksums.txt packslip.sigstore.json

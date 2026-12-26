@@ -1,4 +1,4 @@
-package main
+package webdav
 
 import (
 	"context"
@@ -10,7 +10,7 @@ import (
 	"os"
 	"strconv"
 
-	"unity-accelerator-webdav/internal/accelerator"
+	"github.com/capyvara/unity-accelerator-adapters/internal/accelerator"
 )
 
 type cache interface {

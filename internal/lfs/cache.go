@@ -14,7 +14,7 @@ import (
 	"syscall"
 	"time"
 
-	"unity-accelerator-webdav/internal/accelerator"
+	"github.com/capyvara/unity-accelerator-adapters/internal/accelerator"
 )
 
 type Store interface {

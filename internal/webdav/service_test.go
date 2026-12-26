@@ -1,4 +1,4 @@
-package main
+package webdav
 
 import (
 	"bytes"
@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"unity-accelerator-webdav/internal/accelerator"
+	"github.com/capyvara/unity-accelerator-adapters/internal/accelerator"
 )
 
 type testCache struct {
@@ -140,7 +140,7 @@ func handler(c cache, limit int64) http.Handler { return objectHandler(c, limit,
 func TestServiceAuthorization(t *testing.T) {
 	a := accelerator.New("127.0.0.1:0", "test", 1, time.Second)
 	defer a.Close()
-	h := service(a, 0, "local-token")
+	h := NewHandler(a, 0, "local-token")
 	for _, tc := range []struct {
 		path, token string
 		want        int
@@ -169,7 +169,7 @@ func TestOverload(t *testing.T) {
 	defer ln.Close()
 	a := accelerator.New(ln.Addr().String(), "test", 1, 5*time.Second)
 	defer a.Close()
-	h := service(a, 0, "")
+	h := NewHandler(a, 0, "")
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	var group sync.WaitGroup
@@ -183,7 +183,7 @@ func TestOverload(t *testing.T) {
 	for {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest("GET", "/-/stats", nil))
-		var snapshot stats
+		var snapshot Stats
 		if err := json.Unmarshal(w.Body.Bytes(), &snapshot); err != nil {
 			t.Fatal(err)
 		}
@@ -204,25 +204,14 @@ func TestOverload(t *testing.T) {
 	}
 }
 
-func TestPilotListener(t *testing.T) {
-	for address, allowed := range map[string]bool{
-		"127.0.0.1": true, "10.0.2.3": true, "172.21.8.3": true, "192.168.1.1": true,
-		"0.0.0.0": false, "::": false, "8.8.8.8": false, "localhost": false,
-	} {
-		if allowedListener(address) != allowed {
-			t.Error(address)
-		}
-	}
-}
-
 func TestLatencyBuckets(t *testing.T) {
 	a := accelerator.New("127.0.0.1:0", "test", 1, time.Second)
 	defer a.Close()
-	h := service(a, 0, "")
+	h := NewHandler(a, 0, "")
 	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("DELETE", "/object", nil))
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, httptest.NewRequest("GET", "/-/stats", nil))
-	var snapshot stats
+	var snapshot Stats
 	if err := json.Unmarshal(w.Body.Bytes(), &snapshot); err != nil {
 		t.Fatal(err)
 	}

@@ -1,5 +1,6 @@
 [tools]
 go = "1.26.8"
+packslip = "1.7.0"
 sccache = "0.21.0"
 protoc = "33.5"
 protoc-gen-go = "1.36.11"
@@ -10,20 +11,19 @@ description = "Regenerate the Go protocol bindings"
 run = "protoc --go_out=. --go_opt=paths=source_relative internal/wire/*.proto"
 
 [tasks.build]
-run = """
-go build -o .local/adapter .
-go build -o .local/git-lfs-accelerator ./cmd/git-lfs-accelerator
-"""
+description = "Build both adapters for the current platform"
+run = "go build -o .local/ ./cmd/..."
 
 [tasks.serve]
+description = "Start the WebDAV adapter for sccache"
 depends = ["build"]
-run = ".local/adapter"
+run = ".local/unity-accelerator-webdav"
 
 [tasks.test]
 run = "go test ./..."
 
 [tasks.integration]
-description = "Verify Unity CLI interoperability and a real sccache remote hit"
+description = "Verify Unity CLI, sccache and Git LFS against a disposable Accelerator"
 depends = ["build"]
 run = """
 go test -c -tags=integration -o .local/filter-test ./cmd/git-lfs-accelerator
@@ -52,14 +52,23 @@ go test -race ./...
 """
 
 [tasks.build-linux]
-description = "Build the standalone Linux amd64 adapter for the canary"
+description = "Build both adapters for Linux amd64 and arm64"
 run = """
-export CGO_ENABLED=0 GOOS=linux GOARCH=amd64
-go build -trimpath -o .local/adapter-linux-amd64 .
-go build -trimpath -buildvcs=false -o .local/git-lfs-accelerator-linux-amd64 ./cmd/git-lfs-accelerator
-GOARCH=arm64 go build -trimpath -buildvcs=false -o .local/git-lfs-accelerator-linux-arm64 ./cmd/git-lfs-accelerator
+set -eu
+export CGO_ENABLED=0 GOOS=linux
+for arch in amd64 arm64; do
+  for cmd in unity-accelerator-webdav git-lfs-accelerator; do
+    GOARCH="$arch" go build -trimpath -buildvcs=false -o ".local/$cmd-linux-$arch" "./cmd/$cmd"
+  done
+done
 """
 
 [tasks.build-macos]
-description = "Build the native Apple Silicon LFS filter"
-run = "CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -buildvcs=false -o .local/git-lfs-accelerator-darwin-arm64 ./cmd/git-lfs-accelerator"
+description = "Build both adapters for Apple Silicon"
+run = """
+set -eu
+export CGO_ENABLED=0 GOOS=darwin GOARCH=arm64
+for cmd in unity-accelerator-webdav git-lfs-accelerator; do
+  go build -trimpath -buildvcs=false -o ".local/$cmd-darwin-arm64" "./cmd/$cmd"
+done
+"""

@@ -18,8 +18,8 @@ import (
 	"syscall"
 	"time"
 
-	"unity-accelerator-webdav/internal/accelerator"
-	"unity-accelerator-webdav/internal/lfs"
+	"github.com/capyvara/unity-accelerator-adapters/internal/accelerator"
+	"github.com/capyvara/unity-accelerator-adapters/internal/lfs"
 )
 
 var newRelay = lfs.New
@@ -47,7 +47,7 @@ func main() {
 	os.Exit(code)
 }
 
-// Keep TeamCity's Git environment, credential helper and askpass. Trace output
+// Keep the caller's Git environment, credential helper and askpass. Trace output
 // may contain action URLs even when filter stderr is discarded.
 func environment() []string {
 	var env []string

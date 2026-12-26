@@ -7,7 +7,7 @@ import (
 	"os"
 	"testing"
 
-	"unity-accelerator-webdav/internal/lfs"
+	"github.com/capyvara/unity-accelerator-adapters/internal/lfs"
 )
 
 // Only this test binary can substitute the HTTPS origin.
