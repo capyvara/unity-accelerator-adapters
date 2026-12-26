@@ -10,7 +10,10 @@ description = "Regenerate the Go protocol bindings"
 run = "protoc --go_out=. --go_opt=paths=source_relative internal/wire/*.proto"
 
 [tasks.build]
-run = "go build -o .local/adapter ."
+run = """
+go build -o .local/adapter .
+go build -o .local/git-lfs-accelerator ./cmd/git-lfs-accelerator
+"""
 
 [tasks.serve]
 depends = ["build"]
@@ -36,7 +39,7 @@ go test -tags=integration -count=1 -timeout=45m -v -run '^TestUnityWorkload$' .
 description = "Check formatting, vet Go code and run unit tests with the race detector"
 run = """
 set -eu
-unformatted="$(gofmt -l ./*.go internal/wire/*.go)"
+unformatted="$(gofmt -l ./*.go internal/*/*.go cmd/*/*.go)"
 if [ -n "$unformatted" ]; then
   echo "$unformatted"
   exit 1
@@ -47,4 +50,13 @@ go test -race ./...
 
 [tasks.build-linux]
 description = "Build the standalone Linux amd64 adapter for the canary"
-run = "CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o .local/adapter-linux-amd64 ."
+run = """
+export CGO_ENABLED=0 GOOS=linux GOARCH=amd64
+go build -trimpath -o .local/adapter-linux-amd64 .
+go build -trimpath -buildvcs=false -o .local/git-lfs-accelerator-linux-amd64 ./cmd/git-lfs-accelerator
+GOARCH=arm64 go build -trimpath -buildvcs=false -o .local/git-lfs-accelerator-linux-arm64 ./cmd/git-lfs-accelerator
+"""
+
+[tasks.build-macos]
+description = "Build the native Apple Silicon LFS filter"
+run = "CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -buildvcs=false -o .local/git-lfs-accelerator-darwin-arm64 ./cmd/git-lfs-accelerator"
