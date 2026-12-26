@@ -15,60 +15,77 @@ to trusted machines. Namespaces separate keys but do not enforce permissions.
 
 ## Install
 
-Choose one method. Each installs both commands. Linux amd64, Linux arm64 and
-macOS Apple Silicon are supported. Install sccache or Git LFS separately
-for the adapter you want to use.
+The adapters are versioned separately. Install either or both on Linux amd64,
+Linux arm64 or macOS Apple Silicon. Install sccache or Git LFS separately.
 
 ### mise
 
-Use the [Packslip backend](https://mise.jdx.dev/dev-tools/backends/packslip.html)
-to pin a release in your project.
+Run the [mise Packslip](https://mise.jdx.dev/dev-tools/backends/packslip.html)
+command for the adapter you want.
 
 ```sh
-mise use 'packslip:github.com/capyvara/unity-accelerator-adapters@0.1.0'
+# WebDAV for sccache
+mise use 'packslip:github.com/capyvara/unity-accelerator-adapters/webdav@0.1.0'
 mise exec -- unity-accelerator-webdav -help
+
+# Git LFS checkout filter
+mise use 'packslip:github.com/capyvara/unity-accelerator-adapters/lfs@0.1.0'
 mise exec -- git-lfs-accelerator -help
 ```
 
-To require the exact signing workflow, use this entry in `mise.toml` and run
+To pin the signing workflow, keep the relevant entries in `mise.toml` and run
 `mise install`.
 
 ```toml
-[tools."packslip:github.com/capyvara/unity-accelerator-adapters"]
+[tools."packslip:github.com/capyvara/unity-accelerator-adapters/webdav"]
+version = "0.1.0"
+workflow = "release.yml@refs/heads/main"
+
+[tools."packslip:github.com/capyvara/unity-accelerator-adapters/lfs"]
 version = "0.1.0"
 workflow = "release.yml@refs/heads/main"
 ```
 
 ### Standalone Packslip
 
-With the [Packslip CLI](https://github.com/jdx/packslip) installed, run
-the following to verify and install the release for your user account.
+With the [Packslip CLI](https://github.com/jdx/packslip) installed, choose
+the command for your adapter.
 
 ```sh
-packslip install github.com/capyvara/unity-accelerator-adapters --user --version 0.1.0
+packslip install github.com/capyvara/unity-accelerator-adapters/webdav --user --version 0.1.0
+packslip install github.com/capyvara/unity-accelerator-adapters/lfs --user --version 0.1.0
 ```
 
 ### Manual download
 
-From [GitHub Releases](https://github.com/capyvara/unity-accelerator-adapters/releases),
-download the archive for your platform and `checksums.txt`. For example,
-on Linux amd64, run these commands in the download directory.
+Download the archive for your platform and `checksums.txt` from the same
+release. Use a separate directory for each adapter.
+
+| Release | Executable | Signed manifest |
+| --- | --- | --- |
+| [WebDAV v0.1.0](https://github.com/capyvara/unity-accelerator-adapters/releases/tag/webdav-v0.1.0) | `unity-accelerator-webdav` | `packslip.webdav.sigstore.json` |
+| [Git LFS v0.1.0](https://github.com/capyvara/unity-accelerator-adapters/releases/tag/lfs-v0.1.0) | `git-lfs-accelerator` | `packslip.lfs.sigstore.json` |
+
+For example, to install WebDAV on Linux amd64, run these commands in the
+download directory. For Git LFS, set `binary=git-lfs-accelerator` instead.
 
 ```sh
-archive=unity-accelerator-adapters-0.1.0-linux-amd64.tar.gz
+set -e
+binary=unity-accelerator-webdav
+archive="$binary-0.1.0-linux-amd64.tar.gz"
 grep -F "  $archive" checksums.txt | sha256sum -c -
-tar -xzf "$archive" git-lfs-accelerator unity-accelerator-webdav
+tar -xzf "$archive" "$binary"
 install -d "$HOME/.local/bin"
-install -m 0755 git-lfs-accelerator unity-accelerator-webdav "$HOME/.local/bin/"
+install -m 0755 "$binary" "$HOME/.local/bin/"
 ```
 
 On macOS, use the `darwin-arm64` archive and `shasum -a 256 -c -`. Add
-`$HOME/.local/bin` to your PATH. To verify the publisher as well as the file
-digest, download `packslip.sigstore.json` from the same release and run
+`$HOME/.local/bin` to your PATH. To verify the publisher before extraction,
+download the corresponding signed manifest. For example, for WebDAV use
 the following with `archive` set to the downloaded filename.
 
 ```sh
-packslip verify packslip.sigstore.json --artifact "$archive" \
+packslip verify packslip.webdav.sigstore.json --artifact "$archive" \
   --identity https://github.com/capyvara/unity-accelerator-adapters/.github/workflows/release.yml@refs/heads/main \
   --issuer https://token.actions.githubusercontent.com
 ```
@@ -135,12 +152,16 @@ with the race detector enabled.
 
 ## Releases
 
-Run `mise run package 0.1.0` with Python 3 to build local archives and
-`.local/dist/checksums.txt`. To publish a new version, run the
-[Release workflow](.github/workflows/release.yml) from `main` with an unused
-stable version such as `0.1.1`. The workflow runs the tests, builds all
-three archives, signs the Packslip manifest using GitHub Actions OIDC and
-verifies it against the archives before creating the tag and GitHub Release.
+Run `mise run package webdav 0.1.0` or `mise run package lfs 0.1.0` with
+Python 3 to build three archives and `checksums.txt` under
+`.local/dist/<adapter>/<version>/`.
+
+To publish, run the [Release workflow](.github/workflows/release.yml) from
+`main`. Select `webdav` or `lfs` and enter an unused stable version for that
+adapter. The workflow tests both adapters, packages the selected one, signs
+its Packslip manifest using GitHub Actions OIDC and verifies all three
+archives. Each run creates one release tagged `webdav-vX.Y.Z` or `lfs-vX.Y.Z`.
+For shared client changes, release each affected adapter separately.
 
 ## License
 

@@ -1,4 +1,5 @@
 name: Release
+run-name: ${{ inputs.adapter && format('{0} v{1}', inputs.adapter, inputs.version) || 'Check release packages' }}
 
 on:
   push:
@@ -6,6 +7,11 @@ on:
     paths: [.github/workflows/release.yml, .mise/tasks/package]
   workflow_dispatch:
     inputs:
+      adapter:
+        description: Adapter to release
+        type: choice
+        options: [webdav, lfs]
+        required: true
       version:
         description: Stable version without the v prefix (e.g. 0.1.0)
         required: true
@@ -15,13 +21,20 @@ permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.event_name }}
+  group: release-${{ github.event_name }}-${{ inputs.adapter }}
   cancel-in-progress: false
 
 jobs:
   test-package:
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - adapter: webdav
+            command: unity-accelerator-webdav
+          - adapter: lfs
+            command: git-lfs-accelerator
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
@@ -30,13 +43,19 @@ jobs:
         with:
           version: 2026.11.13
           install_args: go
-      - run: mise run package 0.0.0
-      - working-directory: .local/dist
+      - run: mise run package "${{ matrix.adapter }}" 0.0.0
+      - working-directory: .local/dist/${{ matrix.adapter }}/0.0.0
+        env:
+          COMMAND: ${{ matrix.command }}
+          ADAPTER: ${{ matrix.adapter }}
         run: |
           sha256sum -c checksums.txt
-          tar -xzf unity-accelerator-adapters-0.0.0-linux-amd64.tar.gz
-          ./git-lfs-accelerator -help
-          ./unity-accelerator-webdav -help
+          for target in darwin-arm64 linux-amd64 linux-arm64; do
+            tar -tzf "$COMMAND-0.0.0-$target.tar.gz" | sort > actual
+            printf '%s\n' "$COMMAND" LICENSE "${ADAPTER^^}.md" | sort | diff - actual
+          done
+          tar -xzf "$COMMAND-0.0.0-linux-amd64.tar.gz"
+          "./$COMMAND" -help
 
   publish:
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
@@ -45,17 +64,24 @@ jobs:
       contents: write
       id-token: write
     env:
+      ADAPTER: ${{ inputs.adapter }}
       VERSION: ${{ inputs.version }}
+      TAG: ${{ inputs.adapter }}-v${{ inputs.version }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Require a new stable version
+      - name: Require a new stable version for this adapter
         run: |
+          case "$ADAPTER" in
+            webdav) echo 'COMMAND=unity-accelerator-webdav' >> "$GITHUB_ENV"; echo 'TITLE=WebDAV for sccache' >> "$GITHUB_ENV" ;;
+            lfs) echo 'COMMAND=git-lfs-accelerator' >> "$GITHUB_ENV"; echo 'TITLE=Git LFS checkout filter' >> "$GITHUB_ENV" ;;
+            *) exit 1 ;;
+          esac
           [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]
-          if git show-ref --verify --quiet "refs/tags/v$VERSION"; then
-            echo "Tag v$VERSION already exists" >&2
+          if git show-ref --verify --quiet "refs/tags/$TAG"; then
+            echo "Tag $TAG already exists" >&2
             exit 1
           fi
       - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
@@ -64,30 +90,37 @@ jobs:
           install_args: go packslip
           cache: false
       - run: mise run verify
-      - run: mise run package "$VERSION"
-      - name: Sign and verify both commands on every platform
-        working-directory: .local/dist
+      - run: mise run package "$ADAPTER" "$VERSION"
+      - name: Sign and verify this adapter on every platform
+        working-directory: .local/dist/${{ inputs.adapter }}/${{ inputs.version }}
         run: |
           repo="https://github.com/$GITHUB_REPOSITORY"
-          packslip create --project "github.com/$GITHUB_REPOSITORY" --version "$VERSION" \
-            --source-repo "$repo" --commit "$GITHUB_SHA" --tag "v$VERSION" \
-            --url-base "$repo/releases/download/v$VERSION" \
-            --bin unity-accelerator-webdav --bin git-lfs-accelerator \
-            unity-accelerator-adapters-*.tar.gz
+          archives=("$COMMAND-$VERSION-"{darwin-arm64,linux-amd64,linux-arm64}.tar.gz)
+          packslip create --project "github.com/$GITHUB_REPOSITORY/$ADAPTER" --version "$VERSION" \
+            --source-repo "$repo" --commit "$GITHUB_SHA" --tag "$TAG" \
+            --url-base "$repo/releases/download/$TAG" --bin "$COMMAND" "${archives[@]}"
           args=()
-          for archive in unity-accelerator-adapters-*.tar.gz; do
+          for archive in "${archives[@]}"; do
             args+=(--artifact "$archive")
           done
-          packslip verify packslip.sigstore.json "${args[@]}" \
+          packslip verify "packslip.$ADAPTER.sigstore.json" "${args[@]}" \
             --identity "$repo/.github/workflows/release.yml@refs/heads/main" \
             --issuer https://token.actions.githubusercontent.com
           sha256sum -c checksums.txt
       - name: Publish release
-        working-directory: .local/dist
+        working-directory: .local/dist/${{ inputs.adapter }}/${{ inputs.version }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "v$VERSION" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-            --title "Unity Accelerator Adapters v$VERSION" --generate-notes \
-            --notes "Each archive includes both the WebDAV adapter for sccache and the Git LFS checkout filter. See the [installation instructions](https://github.com/$GITHUB_REPOSITORY/blob/v$VERSION/README.md#install) for mise, Packslip and manual downloads." \
-            unity-accelerator-adapters-*.tar.gz checksums.txt packslip.sigstore.json
+          cat > notes.md <<NOTES
+          Install \`$COMMAND\` for Linux amd64, Linux arm64 or Apple Silicon.
+
+          \`\`\`sh
+          mise use 'packslip:github.com/$GITHUB_REPOSITORY/$ADAPTER@$VERSION'
+          \`\`\`
+
+          [Usage guide](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/${ADAPTER^^}.md) · [Other installation methods](https://github.com/$GITHUB_REPOSITORY/blob/$TAG/README.md#install)
+          NOTES
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "$TITLE v$VERSION" --notes-file notes.md \
+            "$COMMAND-$VERSION-"*.tar.gz checksums.txt "packslip.$ADAPTER.sigstore.json"
